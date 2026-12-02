@@ -72,9 +72,9 @@ def clap():          # four hands a few milliseconds apart, then the sound in th
     t = t_axis(0.7); n = rng.standard_normal(len(t)); env = np.zeros_like(t)
     for d, g in [(0, 0.9), (0.0085, 1.0), (0.018, 0.85), (0.029, 1.0)]:
         tt = t - d; env += g * np.where(tt >= 0, ATT(np.maximum(tt, 0), 0.0003) * np.exp(-np.maximum(tt, 0) / 0.0028), 0)
-    tail = np.where(t >= 0.029, np.exp(-np.maximum(t - 0.029, 0) / 0.11), 0) * 0.55
+    tail = np.where(t >= 0.029, np.exp(-np.maximum(t - 0.029, 0) / 0.045), 0) * 0.4   # a short, tight tail
     x = bp(n, 1200, 1.1) * (env + tail) + 0.35 * bp(n, 2600, 1.5) * (env + 0.6 * tail)
-    return finish(room(x, 0.2), 0.62, 'clap')
+    return finish(room(x, 0.08), 0.54, 'clap')
 
 METAL = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0]   # the six square-wave oscillators of the classic analogue hats
 def metal(t):

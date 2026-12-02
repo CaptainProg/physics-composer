@@ -74,13 +74,13 @@ def kit_trance(rng):
     nz = band(n, 1600, 13000) * (0.7 * ex(t, 0.065) + 0.3 * ex(t, 0.16)) + 0.35 * norm(bpq(n, 6500, 1.0)) * ex(t, 0.03)
     x = sat(0.35 * body + 0.95 * norm(nz * att(t, 0.0003)), 1.5) * hold_rel(t, 0.45, 0.35)
     k['snare'] = room(x, ir, 0.30, tail=0.9, name='trance snare')
-    # clap: two clappers, four claps between them in 24 ms, a long tail, a lot of the bright room
+    # clap: two clappers, four claps between them in 24 ms, a short tail, a little of the bright room
     t = t_axis(0.8)
     env = burst_env(t, [(0, 0.75), (0.0072, 0.9), (0.0151, 0.8), (0.0236, 1.0)], 0.0026)
-    tail = 0.6 * after(t, 0.0236, 0.14) * hold_rel(t, 0.4, 0.4)
+    tail = 0.45 * after(t, 0.0236, 0.055) * hold_rel(t, 0.18, 0.15)
     x = (bpq(N(t), 1250, 1.3) + 0.7 * bpq(N(t), 1900, 1.6)) * (env + tail)
     x = norm(x) + 0.18 * norm(hp(N(t), 5000) * env)
-    k['clap'] = room(x, ir, 0.42, tail=1.1, name='trance clap')
+    k['clap'] = room(x, ir, 0.14, tail=0.5, name='trance clap')
     # hats: the six-oscillator source tuned a little up, high-passed hard, with a breath of noise; crisp and short
     t = t_axis(0.12)
     src = hp(bpq(metal808(t, rng, 1.02), 9000, 1.0), 6500, 4)
@@ -141,9 +141,9 @@ def kit_techno(rng):
     # clap: a 909 clap, three claps and a rattle
     t = t_axis(0.6)
     env = burst_env(t, [(0, 0.85), (0.011, 0.95), (0.022, 1.0)], 0.0032)
-    tail = 0.55 * after(t, 0.022, 0.10) * hold_rel(t, 0.3, 0.3)
+    tail = 0.45 * after(t, 0.022, 0.05) * hold_rel(t, 0.16, 0.14)
     x = norm(bpq(N(t), 1100, 1.0) * (env + tail)) + 0.25 * norm(hp(N(t), 2500) * (env + 0.4 * tail))
-    k['clap'] = room(sat(norm(x), 1.6), ir, 0.25, tail=0.7, name='techno clap')
+    k['clap'] = room(sat(norm(x), 1.6), ir, 0.10, tail=0.4, name='techno clap')
 
     # hats: as on the 909, a recorded hat held in a 6-bit ROM (coarse steps, gritty as it decays), shaped by the
     # machine's own envelope afterwards
@@ -200,9 +200,9 @@ def kit_house(rng):
     # clap: the classic house clap, four claps and a warm tail
     t = t_axis(0.9)
     env = burst_env(t, [(0, 0.8), (0.0095, 0.95), (0.0195, 0.85), (0.031, 1.0)], 0.0032)
-    tail = 0.55 * after(t, 0.031, 0.15) * hold_rel(t, 0.45, 0.4)
+    tail = 0.45 * after(t, 0.031, 0.06) * hold_rel(t, 0.18, 0.16)
     x = norm(bpq(N(t), 1050, 1.0) * (env + tail)) + 0.35 * norm(bpq(N(t), 2200, 1.4) * (env + 0.7 * tail))
-    k['clap'] = room(tape(norm(x), 1.4, 0.05, 12000), ir, 0.30, tail=0.8, name='house clap')
+    k['clap'] = room(tape(norm(x), 1.4, 0.05, 12000), ir, 0.12, tail=0.45, name='house clap')
     # hats: mostly noise, darker and smoother; the open one is the off-beat "tss"
     t = t_axis(0.14)
     m = hp(bpq(metal808(t, rng, 0.98), 8500, 1.0), 6000)
@@ -261,7 +261,7 @@ def kit_down(rng):
     n = N(t)
     tr = (hp(n, 1500) + 0.8 * norm(bpq(n, 6000, 1.2))) * att(t, 0.0001) * ex(t, 0.0018)
     pop = contact(modal(t, 1, [2300, 1350, 3600], [1, 0.6, 0.35], [0.005, 0.007, 0.003]), 0.0002)
-    k['clap'] = lofi(room(1.1 * norm(tr) + 0.8 * norm(pop), ir, 0.30, tail=0.9, name='down clap'))
+    k['clap'] = lofi(room(1.1 * norm(tr) + 0.8 * norm(pop), ir, 0.12, tail=0.5, name='down clap'))
     # hats: dusty: an acoustic hat's noise and dense partials, the stick's tick, darkened by the sampler
     t = t_axis(0.16)
     cloud = partial_cloud(t, rng, 80, 4000, 12000, 0.02, 0.05, tilt=0.2)
@@ -316,8 +316,8 @@ def kit_ambient(rng):
     # clap: a soft clap, mostly heard through the space
     t = t_axis(0.6)
     env = burst_env(t, [(0, 0.7), (0.006, 1.0), (0.013, 0.8)], 0.004, 0.0003)
-    x = lp(bpq(N(t), 950, 0.9) * (env + 0.4 * after(t, 0.013, 0.1)), 4000) * hold_rel(t, 0.3, 0.3)
-    k['clap'] = room(x, ir, 0.75, tail=2.4, name='ambient clap')
+    x = lp(bpq(N(t), 950, 0.9) * (env + 0.35 * after(t, 0.013, 0.05)), 4000) * hold_rel(t, 0.18, 0.15)
+    k['clap'] = room(x, ir, 0.2, tail=1.0, name='ambient clap')
     # hats: an airy tick; and for the open hat a mallet on a cymbal, shimmering away
     t = t_axis(0.08)
     k['hatC'] = room(band(N(t), 7000, 13000) * att(t, 0.0008) * ex(t, 0.012), ir, 0.35, tail=1.6, name='ambient hatC')

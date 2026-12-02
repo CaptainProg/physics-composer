@@ -144,7 +144,7 @@ function softClip(x) { const a = x < 0 ? -x : x; if (a <= 0.8) return x; const y
 // ---- the beat: samples (one per slot, loaded by the page) on the balls' clock; the sub is synthesised on the key's root
 const DRUMS = ['kick', 'snare', 'clap', 'hatC', 'hatO', 'shaker', 'rim', 'conga', 'sub'];
 const DRUM_PAN = [0, 0, 0, 0.2, 0.15, -0.3, -0.2, 0.3, 0];        // left -1 .. right +1 (linear: gains 1 - p and 1 + p)
-const DRUM_SEND = [0, 0.5, 0.6, 0.12, 0.22, 0.2, 0.45, 0.3, 0];   // how much of each drum goes to the reverb
+const DRUM_SEND = [0, 0.5, 0.3, 0.12, 0.22, 0.2, 0.45, 0.3, 0];   // how much of each drum goes to the reverb
 function subSound(sr, hz) {
   return Float32Array.from({length: Math.round(2 * sr)}, (_, j) => { const t = j / sr; return 0.55 * Math.sin(2 * Math.PI * hz * t) * Math.min(1, t / 0.012) * Math.exp(-t / 0.55); });
 }

@@ -12,7 +12,7 @@ from kitdsp import read_wav, make_ir, SR, OS, FS, write_wav
 
 DRUMS = ['kick', 'snare', 'clap', 'hatC', 'hatO', 'shaker', 'rim', 'conga']
 PAN = [0, 0, 0, 0.2, 0.15, -0.3, -0.2, 0.3]
-SEND = [0, 0.5, 0.6, 0.12, 0.22, 0.2, 0.45, 0.3]
+SEND = [0, 0.5, 0.3, 0.12, 0.22, 0.2, 0.45, 0.3]
 PLAN = dict(kick=8, snare=6, clap=7, hatC=5, hatO=5, shaker=3, rim=5, conga=4)
 BPM = dict(generic=124, trance=142, techno=130, house=122, down=90, ambient=72)
 CHOKE = dict(ambient=False)

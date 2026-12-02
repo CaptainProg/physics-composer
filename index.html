@@ -147,7 +147,7 @@ select option:disabled{color:#5c5646}
 #tour[hidden],#tourSpot[hidden]{display:none}
 #toast{position:fixed;z-index:70;left:50%;top:18px;transform:translate(-50%,-8px);background:rgba(20,18,13,.95);border:1px solid var(--sage);color:var(--ink);border-radius:10px;padding:8px 14px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
 #toast.on{opacity:1;transform:translate(-50%,0)}
-#tour.wide{width:min(860px,calc(100vw - 20px));padding:10px 18px 9px;display:flex;flex-direction:column}
+#tour.wide{width:var(--tourW,min(860px,calc(100vw - 20px)));padding:10px 18px 9px;display:flex;flex-direction:column}
 #tour.wide .tnav{margin-top:auto}
 #tour[hidden]{display:none}
 #tour.wide.cols .tbody{columns:2 340px;column-gap:26px}
@@ -432,6 +432,7 @@ pre.code{margin:10px 0 0;background:#120f0b;border:1px solid var(--edge);border-
 <span class="latwarn" id="latWarn" hidden role="status"></span>
 <button id="save" title="Save these settings in this browser, or load saved ones">Save / load</button>
 <button id="moreBtn" title="How it works, the equation and MATLAB code">More</button>
+<button id="fsBtn" aria-pressed="false" title="Fill the whole screen, or come back out (key: F)" hidden>Full Screen</button>
 <button id="hideBtn" aria-pressed="false" title="Hide or show the controls (key: H)">Hide Controls</button>
 <button class="tog invite" id="sound" aria-pressed="false" title="Play with sound, or pause (picture and sound together)">▶ Play</button>
 </div>
@@ -918,18 +919,35 @@ const DRUM_FLY = new Array(8).fill(0.35);                                  // ho
 const DRUM_W = [2.6, 2, 1.8, 1, 1.3, 0.8, 1.1, 1.8], DRUM_GLOW = [9, 6, 6, 2.5, 4, 2, 3, 5.5];   // each arc's line and the spread of its glow (px)
 // each drum's lane, a fixed side of the floor that turns with it: [centre, half-width] in degrees round the floor
 const DRUM_LANE = [[90, 22.5], [180, 22.5], [270, 22.5], [135, 22.5], [315, 22.5], [225, 22.5], [0, 22.5], [45, 22.5]];   // eight sides, each an eighth of the way round, so arcs that arrive together meet end to end
-const KIT_VER = 6;                             // bumped whenever a built-in sample changes, so browsers fetch the new one
+const KIT_VER = 7;                             // bumped whenever a built-in sample changes, so browsers fetch the new one
 const KIT_PEAK = [0.95, 0.72, 0.62, 0.38, 0.3, 0.28, 0.45, 0.45];      // the default kit's peaks; your samples are levelled to these
 const kitNames = KIT.map(([f]) => f + '.wav'), kitCustom = KIT.map(() => false);
 // each drum's usual level in the beat (of 9); the engine darkens only hits softer than this, so each kit sounds as made
 const DRUM_LVL = {kick: 8, snare: 6, clap: 7, hatC: 5, hatO: 5, shaker: 3, rim: 5, conga: 4}, DRUM_NOM = KIT.map(([d]) => DRUM_LVL[d] / 9);
-// The drum kits: with no genre fixed, the generic kit (kit/*.wav); with one, its broad genre's own kit (kit/trance/,
-// kit/techno/, kit/house/, kit/down/, kit/ambient/; all made by make_kits.py). Each is fetched the first time it's
+// The drum kits: each broad genre has its own (kit/trance/, kit/techno/, kit/house/, kit/down/, kit/ambient/), used
+// when that genre is fixed or, with none fixed, when the music sits in its part of the mood map; the generic kit
+// (kit/*.wav) is the fallback. All made by make_kits.py. Each is fetched the first time it's
 // wanted, decoded once, and swapped in at a bar line along with the rest of the change.
 const KIT_SETS = ['generic', 'trance', 'techno', 'house', 'down', 'ambient'];
 const KIT_CHOKE = {ambient: false};            // the ambient "open hat" is a cymbal: the closed hat (a tick) doesn't cut it off
 const kitDir = k => k === 'generic' ? 'kit/' : `kit/${k}/`;
-const kitFor = () => { const G = GEN(); return G ? G.parent || genre : 'generic'; };
+// With no genre fixed, the kit follows the music's place on the mood map: the kit of the broad genre whose stretch it
+// sits in. It keeps the kit it has until the music is clearly inside another genre's stretch (so it doesn't flip back
+// and forth along a border), and changes at a bar line. (The generic kit is the fallback.)
+let kitMood = null, kitDue = false;
+function moodKit() {
+  try {
+    const p = {E: mood.E, B: mood.B}, pad = 0.04;
+    const holds = k => SUB_KEYS.some(s => { const r = SUBGENRES[s]; return r.parent === k && p.B >= r.B[0] - pad && p.B <= r.B[1] + pad && p.E >= r.E[0] - pad && p.E <= r.E[1] + pad; });
+    if (!kitMood || !holds(kitMood)) kitMood = SUBGENRES[genreAt(p)].parent || 'generic';
+  } catch (e) { /* not measured yet */ }
+  return kitMood || 'generic';
+}
+const kitFor = () => { const G = GEN(); return G ? G.parent || genre : kitMood || moodKit(); };
+function kitFollowMood() {                     // (from the mood measurement, a few times a second)
+  if (GEN() || !kitLive || kitDue || moodKit() === kitLive) return;
+  kitDue = true; if (paused) kitSync(); else nxAfter(kitSync);   // at the next bar line, quietly
+}
 
 // ---------------------------------------------------------------- the arena and its rings (pure functions)
 const ARENA = 40;                          // balls across the round arena (fixed; Rings sets how many bands it is cut into)
@@ -2712,7 +2730,11 @@ async function initAudio() {
   audioPost({cmd: 'groove', q: quantSpec(), beat: beatSpec()}); audioPost(bassSpec());   // the bass too, or it waits for the first groove change
   sendSynth();
   kitLive = null; kitSync(true);
+  setTimeout(kitPrefetch, 4000);
 }
+// The other kits, fetched and decoded quietly one after another once the music is going, so that whichever the music
+// moves into next is ready at the next bar line
+async function kitPrefetch() { for (const k of KIT_SETS) { try { await kitDecode(k); } catch (e) { /* (it falls back when wanted) */ } } }
 
 // ---------------------------------------------------------------- transport
 // One button: play (sound and picture) or pause both. If sound can't start here, the picture plays anyway.
@@ -2963,7 +2985,9 @@ function kitDecode(k) {
 // Give the engine the kit the genre calls for. From a commit it lands on that bar line; now = at once (the engine has
 // just started). A kit still loading goes in at the first bar line after it's ready.
 function kitSync(now = false) {
+  kitDue = false;
   if (!ac || !(node || fb)) return;
+  if (!GEN()) { try { mood.E = energyNow(); mood.B = brightNow(); } catch (e) { /* not yet */ } moodKit(); }   // (where the change being made puts the music)
   const k = kitFor();
   if (kitLive === k) return;
   const pcm = kitPcm[k];
@@ -3569,6 +3593,18 @@ const ro = new ResizeObserver(relayout); ro.observe(stage); for (const id of ['t
 // hide / show the controls (H), the phone tabs, and the two dialogs
 function setBare(v) { $('app').classList.toggle('bare', v); $('hideBtn').textContent = v ? 'Show Controls' : 'Hide Controls'; $('hideBtn').setAttribute('aria-pressed', v); relayout(); }   // Show also ends self-drive
 $('hideBtn').addEventListener('click', () => setBare(!$('app').classList.contains('bare')));
+// Full screen (where the page is allowed it: not inside some embedding frames, where the button stays hidden)
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+const fsOK = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+function setFull(v) {
+  const d = document.documentElement;
+  if (v) (d.requestFullscreen ? d.requestFullscreen() : Promise.resolve(d.webkitRequestFullscreen && d.webkitRequestFullscreen())).catch(() => {});
+  else if (fsEl()) (document.exitFullscreen ? document.exitFullscreen() : Promise.resolve(document.webkitExitFullscreen())).catch(() => {});
+}
+function fsShow() { const on = !!fsEl(); $('fsBtn').textContent = on ? 'Exit Full Screen' : 'Full Screen'; $('fsBtn').setAttribute('aria-pressed', on); relayout(); }
+$('fsBtn').hidden = !fsOK;
+$('fsBtn').addEventListener('click', () => setFull(!fsEl()));
+document.addEventListener('fullscreenchange', fsShow); document.addEventListener('webkitfullscreenchange', fsShow);
 // ---------------------------------------------------------------- the mood map: energy up, dark to bright across
 // Calm at the bottom, driving at the top; dark on the left, bright on the right. The dot is where the music is now
 // (measured from the same levers self-drive moves); the ring is the goal. Clicking sets the goal and starts self-drive;
@@ -3627,7 +3663,7 @@ function shadeOutside(c, g, R, dpr, a = 0.68) {
   c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(shadeCv, 0, 0); c.restore();
 }
 function moodMeasure(now) {                          // a few times a second; the markers glide in between
-  if (now - mood.at > 0.25) { mood.at = now; try { mood.E = energyNow(); mood.B = brightNow(); } catch (e) { return false; } }
+  if (now - mood.at > 0.25) { mood.at = now; try { mood.E = energyNow(); mood.B = brightNow(); } catch (e) { return false; } kitFollowMood(); }
   return true;
 }
 function drawMood() {
@@ -3778,7 +3814,7 @@ function fxShow(t) {
   setTimeout(() => { d.remove(); cfx.live--; }, 1700);
 }
 setInterval(() => {
-  const now = perfNow(), show = (drv.on || now - autoAt < barLen() + 2.5) && !$('app').classList.contains('bare') && !document.hidden && !(gpick && gpick.open), lit = new Set();   // (self-drive's changes, and Randomise's or a genre's until they have landed)
+  const now = perfNow(), show = (drv.on || now - autoAt < barLen() + 2.5) && !tour.on && !$('app').classList.contains('bare') && !document.hidden && !(gpick && gpick.open), lit = new Set();   // (self-drive's changes, and Randomise's or a genre's until they have landed)
   document.querySelectorAll(FX_PANELS).forEach(pane => pane.querySelectorAll(FX_CTRLS).forEach((el, i) => {
     const k = fxKey(el, i), v = fxVal(el), was = cfx.seen.get(k); cfx.seen.set(k, v);
     if (was === undefined || was === v || !show) return;
@@ -3889,7 +3925,11 @@ addEventListener('keydown', e => {
   }
 }, true);
 addEventListener('keyup', e => { if ((e.key === ' ' || e.code === 'Space') && !(document.activeElement && document.activeElement.tagName === 'TEXTAREA')) e.preventDefault(); }, true);
-addEventListener('keydown', e => { if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !e.altKey && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) && !document.querySelector('dialog[open]')) setBare(!$('app').classList.contains('bare')); });
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName) || document.querySelector('dialog[open]')) return;
+  if (e.key === 'h' || e.key === 'H') setBare(!$('app').classList.contains('bare'));
+  else if ((e.key === 'f' || e.key === 'F') && fsOK) setFull(!fsEl());
+});
 $('tabs').addEventListener('click', e => {
   const b = e.target.closest('[data-tab]'); if (!b) return;
   document.querySelectorAll('#tabs [data-tab]').forEach(x => x.setAttribute('aria-selected', x === b));
@@ -3944,7 +3984,7 @@ const endDrive = () => { if (drv.on) setDrive(false); };
 const TOUR = [
   {title: 'Music from bouncing balls', bare: true, enter() { tourPiece(); tourParts({}); },
    acts: [['Sound on', () => { if (!audioOn) $('sound').click(); }, () => audioOn]],
-   html: `<p>Every sound here is <b>triggered by balls bouncing on a floor</b>: nothing is pre-recorded or sequenced, not even the drums. It isn't AI-generated music in the usual sense (an AI helped write the code); the music <b>emerges from one simple principle</b>, balls bouncing in rings, each at its own speed. This tour takes about three minutes; close it with × at any time.</p><p>Here are <b>four rings of balls</b>, and nothing else is playing. Whenever a ring's balls land, that ring plays its note: the more of its balls land together, the louder the note.</p><p>Each ring bounces at its own speed: the centre ring, which plays the highest note, <b>twice</b> per cycle, then three times, four, and <b>five</b> at the edge. The counts are whole numbers, so the rings drift apart and keep coming back together; the moment they all land at once begins each cycle.</p>`,
+   html: `<p>Almost every sound here is <b>triggered by balls bouncing on a floor</b>; nothing is pre-recorded and there is no sequencer. An AI helped write the code, but the music <b>emerges from one simple principle</b>. The tour takes about three minutes; close it with × at any time.</p><p>Here are <b>four rings of balls</b>. Whenever a ring's balls land, it plays its note, louder the more of them land together. The centre ring, with the highest note, bounces <b>twice</b> per cycle, the next three times, then four, and <b>five</b> at the edge: whole numbers, so the rings drift apart and all land together again as each cycle begins.</p>`,
    tick(el) { if (paused) { el.textContent = ''; return; } const T = cycleOf(cfg), left = T - (((simNow() % T) + T) % T); el.textContent = `All the balls land together in ${left.toFixed(1)} s`; }},
   {title: 'Give it a nudge', bare: true, enter() { tourPiece(); tourParts({}); },
    html: `<p>Disturb it: <b>tap the floor</b> to poke it, or <b>drag sideways</b> across it to twist it. The balls fall out of step, then settle back into their rings.</p>`,
@@ -3963,21 +4003,21 @@ const TOUR = [
   {title: 'The bass follows the balls', id: 'bassIn', bare: true, enter() { tourPiece(); tourParts({drone: true, bass: true}); },
    html: `<p>Next, a <b>bass</b>, on every sixteenth note. Each time, the ring with the most balls landing gives it its note, so the bass line is the balls' own melody, folded down low.</p>`},
   {title: 'Drums from the rings', id: 'drumsIn', bare: true, enter() { tourPiece(); tourParts({drone: true, bass: true, drums: true}); },
-   html: `<p>Last, the <b>drums</b>, which are triggered by the rings too. Each drum follows one ring and hits whenever that ring's balls land, and the ring lights up as it does: the fastest ring drives the closed hat, and the claps and open hat take rings that land between the kick's beats. The <b>kick</b> is the one exception: it follows no ring, but keeps a steady four beats to the bar (the cycle divided evenly), as the anchor the rings play against.</p><p>There is no drum pattern: <b>change the rings and the beat changes with them</b>. Apart from the kick's pulse, every drum hit you hear is a ring's balls landing.</p>`},
+   html: `<p>Last, the <b>drums</b>. Each drum follows one ring and hits whenever that ring's balls land, and the ring lights up as it does: the fastest ring drives the closed hat, and the claps and open hat take rings that land between the beats. The one exception is the <b>kick</b>, which follows no ring but keeps a steady four beats to the bar, as the anchor the rings play against.</p><p>There is no drum pattern: <b>change the rings and the beat changes with them</b>.</p>`},
   {title: 'Free, or on the grid', id: 'grid', bare: true, enter() { tourPiece(); tourParts({drone: true, bass: true, drums: true}); },
-   html: `<p>Left alone, each ring keeps its own time: its balls land wherever their bounce takes them, so the rings play a true polyrhythm that drifts across the beat.</p><p><b>Ring quantise</b> pulls every landing onto the nearest step of a grid, sixteenth notes say. The notes, and the drums that follow them, then lock to the beat, while the balls' hops stretch a little so each still lands just as its note sounds. The drums can also have a coarser grid of their own (<b>Drum quantise</b>). Hear the rings and drums both ways:</p>`,
+   html: `<p>Left alone, each ring keeps its own time, so the rings play a true polyrhythm that drifts across the beat. <b>Ring quantise</b> pulls every landing onto the nearest step of a grid (sixteenth notes, say), so the notes and the drums lock to the beat; the balls' hops stretch a little so each still lands as its note sounds. The drums can have a coarser grid of their own (<b>Drum quantise</b>). Hear both ways:</p>`,
    acts: [['Free', () => { wantGroove('q', 'off'); wantGroove('dq', 'off'); }, () => (curGroove().q || 'off') === 'off' && curGroove().dq === 'off'],   // (rings and drums together)
      ['On the grid (quantise)', () => { wantGroove('q', 'q16'); wantGroove('dq', 'q16'); }, () => (curGroove().q || 'off') !== 'off' && (curGroove().dq || 'q16') !== 'off']]},
   {title: 'Randomise', id: 'rand', spot: () => $('newBox'), enter() { tourPiece(); tourParts({drone: true, bass: true, drums: true}); setBare(false); },
    html: `<p><b>Randomise</b> the <b>Physics</b>, <b>Sound</b> or <b>Groove</b>, or <b>Change All</b> at once. Every change waits for the next bar line, so the music never stumbles.</p>`},
   {title: 'Self-drive', id: 'drive', spot: () => $('mood'), enter() { setBare(false); },   // (whatever you randomised plays on)
-   html: `<p>This map runs from <b>calm</b> at the bottom to <b>driving</b> at the top, and from <b>dark</b> on the left to <b>bright</b> on the right. Click anywhere on it and <b>self-drive</b> steers the music there, one change at a time: energy through the drums, bass, tempo and note length, brightness through the scale, the timbre and the register. <b>Double-click</b> to jump straight there instead, everything at the next bar line.</p><p>The controls dim but stay in view, so you can watch it work; click any of them, or press Esc, to take over again. Leave the music alone for a while and it starts driving itself.</p>`,
+   html: `<p>This map runs from <b>calm</b> (bottom) to <b>driving</b> (top) and from <b>dark</b> (left) to <b>bright</b> (right). Click anywhere and <b>self-drive</b> steers the music there one change at a time, through the drums, bass, tempo, scale, timbre and so on; <b>double-click</b> to jump straight there at the next bar line.</p><p>The controls dim but stay in view so you can watch it work; click any of them, or press Esc, to take over. Left alone for a while, the music starts driving itself.</p>`,
    acts: [['Start self-drive', () => { drv.goal = genreClamp({E: 0.62, B: 0.5}); drv.arc = null; drv.rush = false; if (!drv.on) setDrive(true); }]]},
   {title: 'Genres', id: 'genre', spot: () => $('newBox'), enter() { setBare(false); },   // (self-drive, started on the card before, keeps going)
    html: `<p>A <b>genre</b> adds nothing new: it only <b>limits you to part of the settings</b>, the tempos, sounds and scales that suit it, and to its patch of the map. Randomise, the sliders and self-drive then stay inside it.</p><p>The <b>Genre</b> button shows them all on the map, from dark ambient at the bottom left to uplifting trance at the top right. Click it again to let go.</p>`,
    acts: ['trance', 'techno', 'down', 'ambient'].map(k => [`Try ${GENRES[k].name.toLowerCase()}`, () => { setGenre(k, true, true); newGenre(GENRES[k]); }])},
   {title: 'Over to you', last: true,
-   html: `<p>The faders at the top right set each part's volume (click a name to mute it), and the <b>Rings</b> along the bottom mute single rings. <b>Space</b> plays and pauses, and <b>H</b> hides the controls. <b>Esc</b> stops self-drive, brings hidden controls back, and pressed twice stops the music. Under <b>More</b> you'll find how it all works, the equation behind it, and this tour again.</p>`}];
+   html: `<p>The faders at the top right set each part's volume (click a name to mute it), and the <b>Rings</b> along the bottom mute single rings. <b>Space</b> plays and pauses${fsOK ? ', <b>H</b> hides the controls, and <b>F</b> fills the screen' : ', and <b>H</b> hides the controls'}. <b>Esc</b> stops self-drive, brings hidden controls back, and pressed twice stops the music. Under <b>More</b> you'll find how it all works, the equation behind it, and this tour again.</p>`}];
 // What has been introduced so far is all that shows: the controls panel by panel (Physics and Harmony from their own
 // card, then the Drone, Bass and Beat panels as each part joins in, the grids on their own card, and the rest from
 // Randomise on), the drums'
@@ -4009,7 +4049,7 @@ function tourGo(i) {
   $('tourBack').hidden = tour.i === 0;
   $('tourNext').textContent = S.last ? 'Finish' : 'Next';
   $('tourStep').textContent = `${tour.i + 1} / ${TOUR.length}`;
-  const wasWide = el.classList.contains('wide'); el.classList.toggle('wide', !S.spot || S.strip);
+  const wasWide = el.classList.contains('wide'); el.classList.toggle('wide', !S.spot || !!S.strip);   // (a real boolean: toggle(c, undefined) flips)
   el.classList.toggle('cols', $('tourBody').textContent.length > 520 && $('tourBody').children.length > 1);   // two columns only when there's enough to fill both
   el.style.minHeight = el.classList.contains('wide') ? tourWideH() + 'px' : '';   // every strip card as tall as the tallest, so the view never shifts between them
   if (wasWide !== el.classList.contains('wide') || !S.spot) relayout();
@@ -4021,8 +4061,15 @@ function tourGo(i) {
   tourPlace(true);
 }
 // the height of the tallest strip card at this width (measured once per width, by filling the card with each in turn)
+// The strip cards sit between the side panels (whose room is kept from the first card), so they never cover controls;
+// on a window too narrow for that they take the full width.
+function tourStripW() {
+  const W = innerWidth, gap = W - 2 * 292 - 8;
+  return overlayMode() && gap >= 560 ? Math.min(860, gap) : Math.min(860, W - 20);
+}
 function tourWideH() {
-  if (tour.wideH && tour.wideW === innerWidth) return tour.wideH;
+  const sw = tourStripW(); $('tour').style.setProperty('--tourW', sw + 'px');
+  if (tour.wideH && tour.wideW === sw) return tour.wideH;
   const el = $('tour'), keep = [$('tourH').textContent, $('tourBody').innerHTML, $('tourLive').textContent, $('tourActs').innerHTML, el.className, el.style.minHeight];
   el.style.minHeight = ''; el.classList.add('wide'); let mx = 0;
   for (const S of TOUR) {
@@ -4033,7 +4080,11 @@ function tourWideH() {
     mx = Math.max(mx, el.offsetHeight);
   }
   [$('tourH').textContent, $('tourBody').innerHTML, $('tourLive').textContent, $('tourActs').innerHTML, el.className, el.style.minHeight] = keep;
-  tour.wideW = innerWidth; tour.wideH = mx; return mx;
+  tour.wideW = sw; tour.wideH = mx; return mx;
+}
+function stripTop(h) {                     // along the bottom, but above the voices strip when that is showing
+  const bp = $('bottomPanel'), r = bp && !bp.hidden && bp.offsetParent ? bp.getBoundingClientRect() : null;
+  return (r && r.height ? r.top - 8 : innerHeight - 14) - h;
 }
 function tourPlace(now) {
   const S = TOUR[tour.i], el = $('tour'), spot = $('tourSpot'), sp = S.spot && S.spot(), r = sp && sp.getBoundingClientRect();
@@ -4042,11 +4093,11 @@ function tourPlace(now) {
   if (r && r.width) {
     spot.hidden = false; const m = 5;
     Object.assign(spot.style, {left: (r.left - m) + 'px', top: (r.top - m) + 'px', width: (r.width + 2 * m) + 'px', height: (r.height + 2 * m) + 'px'});
-    if (S.strip) { x = (W - w) / 2; y = H - h - 14; }        // highlighted, but the card stays in the strip along the bottom (so the view holds still)
+    if (S.strip) { x = (W - w) / 2; y = stripTop(h); }        // highlighted, but the card stays in the strip along the bottom (so the view holds still)
     else if (r.right + 16 + w < W - 8) x = r.right + 16; else if (r.left - 16 - w > 8) x = r.left - 16 - w;
-    if (S.strip) { /* placed above */ } else if (x != null) y = Math.min(Math.max(8, r.top), H - h - 8);
+    if (S.strip) { /* placed above */ } else if (x != null) y = Math.max(8, Math.min(r.top, stripTop(h) + 6));   // (beside it, but clear of the voices strip)
     else { x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), W - w - 8); y = r.bottom + 14 + h < H - 8 ? r.bottom + 14 : Math.max(8, r.top - 14 - h); }
-  } else { spot.hidden = true; x = (W - w) / 2; y = H - h - 14; }   // a wide, short strip along the bottom; the arena is framed above it
+  } else { spot.hidden = true; x = (W - w) / 2; y = stripTop(h); }   // a wide, short strip along the bottom; the arena is framed above it
   el.style.transform = 'none'; el.style.left = Math.round(x) + 'px'; el.style.top = Math.round(y) + 'px'; el.style.bottom = 'auto';
 }
 function tourFrame() {
