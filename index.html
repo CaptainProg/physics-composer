@@ -408,7 +408,7 @@ pre.code{margin:10px 0 0;background:#120f0b;border:1px solid var(--edge);border-
 <div class="stage" id="stage">
 <button class="viewReset" id="viewReset" hidden title="Back to the plain orbiting view">Reset view</button>
 <canvas class="map" id="map" aria-label="Map of the floor: each note is a point of light"></canvas>
-<canvas id="c" role="img" aria-label="Isometric arena of glowing balls bouncing in rings. Tap to poke, drag sideways to twist, drag up for longer notes or down for shorter (the depth of the floor)."></canvas>
+<canvas id="c" role="img" aria-label="Isometric arena of glowing balls bouncing in rings. Tap to poke, drag sideways to twist, drag down for longer notes or up for shorter (the depth of the floor)."></canvas>
 <div id="dragTip" aria-hidden="true" hidden><div class="dtTxt"><b></b><span></span></div><div class="dtBar"><i class="dtFrom"></i><i class="dtNow"></i></div></div>
 <p class="err" id="err" hidden></p>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -491,7 +491,7 @@ pre.code{margin:10px 0 0;background:#120f0b;border:1px solid var(--edge);border-
 <div class="pick kscale"><label for="scale">Scale</label><span class="ks"><select id="key" aria-label="Key" title="The key: the root note every ring's note is counted from"></select><select id="scale"></select></span></div>
 <label class="sl" for="oct">Lowest note <input type="range" id="oct" min="1" max="4" step="1" value="2"><output id="octOut"></output></label>
 <div class="sw" id="spreadSw" role="switch" aria-checked="true" tabindex="0" title="Each ring's note: the next note of the scale up from the ring inside it, or every other note (stacked thirds, so the rings make a chord)"><span class="cap">Ring to ring</span><span class="opt l">Next</span><span class="track"></span><span class="opt r">Every other</span></div>
-<label class="sl" for="length" hidden title="How long each note rings: the depth of the floor. You can also drag up (longer) and down (shorter) on the arena">Note length <input type="range" id="length" min="0.3" max="3" step="0.1" value="1"><output id="lengthOut"></output></label>
+<label class="sl" for="length" hidden title="How long each note rings: the depth of the floor. You can also drag down (longer) and up (shorter) on the arena">Note length <input type="range" id="length" min="0.3" max="3" step="0.1" value="1"><output id="lengthOut"></output></label>
 </section>
 <section data-tab="harmony" aria-labelledby="dh">
 <h2 id="dh">Drone</h2>
@@ -2805,7 +2805,7 @@ cv.addEventListener('pointermove', e => {
 });
 const liftTouch = e => { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; };
 cv.addEventListener('pointerup', liftTouch); cv.addEventListener('pointercancel', liftTouch);
-const lengthFrom = dy => Math.max(0.3, Math.min(3, Math.round(10 * drag.len0 * 2 ** (-dy / 150)) / 10));   // up: longer notes and a deeper floor (150 px doubles), down: shorter and thinner
+const lengthFrom = dy => Math.max(0.3, Math.min(3, Math.round(10 * drag.len0 * 2 ** (dy / 150)) / 10));   // down: longer notes and a deeper floor (150 px doubles), up: shorter and thinner
 cv.addEventListener('pointermove', e => {
   if (!drag) return;
   const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0;
@@ -2824,7 +2824,7 @@ cv.addEventListener('pointermove', e => {
   if (drag.mode) dragTip(e, dx);
 });
 // The label beside where you pressed. Twist: how far, centred on no twist (it springs back on release). Note length: a vertical bar
-// from the longest (top) to the shortest (bottom), on the same doubling scale the drag uses, with a faint mark where you started.
+// from the shortest (top) to the longest (bottom), on the same doubling scale the drag uses, with a faint mark where you started.
 const tipEl = $('dragTip');
 const lenPos = v => Math.log(v / 0.3) / Math.log(3 / 0.3);
 function dragTip(e, dx) {
@@ -2838,7 +2838,7 @@ function dragTip(e, dx) {
   } else {
     const v = curCfg().length;
     b.textContent = `Note length ×${v.toFixed(1)}`; sp.textContent = v <= 0.3 ? 'shortest' : v >= 3 ? 'longest' : 'floor depth';
-    put(tipEl.querySelector('.dtFrom'), 1 - lenPos(drag.len0)); put(tipEl.querySelector('.dtNow'), 1 - lenPos(v));
+    put(tipEl.querySelector('.dtFrom'), lenPos(drag.len0)); put(tipEl.querySelector('.dtNow'), lenPos(v));
   }
   if (drag.tipAt) return;                 // placed once, beside where you pressed, and it stays there while you drag
   const w = tipEl.offsetWidth, h = tipEl.offsetHeight;
@@ -3593,13 +3593,15 @@ const ro = new ResizeObserver(relayout); ro.observe(stage); for (const id of ['t
 // hide / show the controls (H), the phone tabs, and the two dialogs
 function setBare(v) { $('app').classList.toggle('bare', v); $('hideBtn').textContent = v ? 'Show Controls' : 'Hide Controls'; $('hideBtn').setAttribute('aria-pressed', v); relayout(); }   // Show also ends self-drive
 $('hideBtn').addEventListener('click', () => setBare(!$('app').classList.contains('bare')));
-// Full screen (where the page is allowed it: not inside some embedding frames, where the button stays hidden)
+// Full screen (where the page is allowed it: not inside some embedding frames, where the button stays hidden). Some
+// hosts that show the page inside their own won't let it take itself back out: then it says to press Esc.
 const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
 const fsOK = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
 function setFull(v) {
-  const d = document.documentElement;
-  if (v) (d.requestFullscreen ? d.requestFullscreen() : Promise.resolve(d.webkitRequestFullscreen && d.webkitRequestFullscreen())).catch(() => {});
-  else if (fsEl()) (document.exitFullscreen ? document.exitFullscreen() : Promise.resolve(document.webkitExitFullscreen())).catch(() => {});
+  const d = document.documentElement, quiet = p => { if (p && p.catch) p.catch(() => {}); };
+  if (v) { try { quiet((d.requestFullscreen || d.webkitRequestFullscreen).call(d)); } catch (e) { /* refused */ } return; }
+  for (const out of [document.exitFullscreen, document.webkitExitFullscreen]) if (out && fsEl()) try { quiet(out.call(document)); } catch (e) { /* try the next */ }
+  setTimeout(() => { if (fsEl()) soundNote('Press Esc to leave full screen'); fsShow(); }, 600);
 }
 function fsShow() { const on = !!fsEl(); $('fsBtn').textContent = on ? 'Exit Full Screen' : 'Full Screen'; $('fsBtn').setAttribute('aria-pressed', on); relayout(); }
 $('fsBtn').hidden = !fsOK;
@@ -3984,16 +3986,16 @@ const endDrive = () => { if (drv.on) setDrive(false); };
 const TOUR = [
   {title: 'Music from bouncing balls', bare: true, enter() { tourPiece(); tourParts({}); },
    acts: [['Sound on', () => { if (!audioOn) $('sound').click(); }, () => audioOn]],
-   html: `<p>Almost every sound here is <b>triggered by balls bouncing on a floor</b>; nothing is pre-recorded and there is no sequencer. An AI helped write the code, but the music <b>emerges from one simple principle</b>. The tour takes about three minutes; close it with × at any time.</p><p>Here are <b>four rings of balls</b>. Whenever a ring's balls land, it plays its note, louder the more of them land together. The centre ring, with the highest note, bounces <b>twice</b> per cycle, the next three times, then four, and <b>five</b> at the edge: whole numbers, so the rings drift apart and all land together again as each cycle begins.</p>`,
+   html: `<p>Almost every sound here is <b>triggered by balls bouncing on a floor</b>; nothing is pre-recorded and there is no sequencer. This is not AI-generated music in the usual sense: AI helped write the code, but the music <b>emerges from the bouncing balls only</b>. The tour takes about three minutes; close it with × at any time.</p><p>Here are <b>four rings of balls</b>. Whenever a ring's balls land, it plays its note, louder the more of them land together. The centre ring, with the highest note, bounces <b>twice</b> per cycle, the next three times, then four, and <b>five</b> at the edge: whole numbers, so the rings drift apart and all land together again as each cycle begins.</p>`,
    tick(el) { if (paused) { el.textContent = ''; return; } const T = cycleOf(cfg), left = T - (((simNow() % T) + T) % T); el.textContent = `All the balls land together in ${left.toFixed(1)} s`; }},
   {title: 'Give it a nudge', bare: true, enter() { tourPiece(); tourParts({}); },
-   html: `<p>Disturb it: <b>tap the floor</b> to poke it, or <b>drag sideways</b> across it to twist it. The balls fall out of step, then settle back into their rings.</p>`,
+   html: `<p><b>Tap the floor</b> to disrupt the balls, or <b>drag sideways</b> across it to twist. The balls fall out of step, then settle back into their rings.</p>`,
    live: 'Waiting for a poke or a twist…',
    on: {poke: () => tourDid('Watch: the ripple dies away and every ball eases back to its place in the cycle, so the rings fall back into step. The rhythm always comes back.'),
         twist: () => tourDid('Watch: the twist springs back and every ball eases back to its place in the cycle, so the rings fall back into step. The rhythm always comes back.'),
         shake: () => tourDid('Watch: the shake fades and every ball eases back to its place in the cycle, so the rings fall back into step. The rhythm always comes back.')}},
   {title: 'Depth is note length', bare: true, enter() { tourPiece(); tourParts({}); lenDemo(); }, leave: stopLen,
-   html: `<p>The floor's <b>depth is how long each note rings</b>. A note is a beam of light travelling down through the floor under its ring, and it sounds until the light reaches the bottom.</p><p>Watch the floor deepen, then thin. <b>Drag up</b> on the floor for longer notes, down for shorter, to set it yourself.</p>`,
+   html: `<p>The floor's <b>depth is how long each note rings</b>. A note is a beam of light travelling down through the floor under its ring, and it sounds until the light reaches the bottom.</p><p>Watch the floor deepen, then thin. <b>Drag down</b> on the floor for longer notes, up for shorter, to set it yourself.</p>`,
    on: {length: stopLen}},
   {title: 'Physics and harmony', id: 'panels', bare: true, enter() { tourPiece(); tourParts({}); },
    html: `<p>Two panels of controls: <b>Physics</b> on the left, for the rings themselves (how many, their shape, how they bounce, and the tempo), and <b>Harmony</b> on the right, for how they sound. Feel free to play with them at any point.</p><p>More controls appear as each part joins in.</p>`},
@@ -4011,11 +4013,11 @@ const TOUR = [
   {title: 'Randomise', id: 'rand', spot: () => $('newBox'), enter() { tourPiece(); tourParts({drone: true, bass: true, drums: true}); setBare(false); },
    html: `<p><b>Randomise</b> the <b>Physics</b>, <b>Sound</b> or <b>Groove</b>, or <b>Change All</b> at once. Every change waits for the next bar line, so the music never stumbles.</p>`},
   {title: 'Self-drive', id: 'drive', spot: () => $('mood'), enter() { setBare(false); },   // (whatever you randomised plays on)
-   html: `<p>This map runs from <b>calm</b> (bottom) to <b>driving</b> (top) and from <b>dark</b> (left) to <b>bright</b> (right). Click anywhere and <b>self-drive</b> steers the music there one change at a time, through the drums, bass, tempo, scale, timbre and so on; <b>double-click</b> to jump straight there at the next bar line.</p><p>The controls dim but stay in view so you can watch it work; click any of them, or press Esc, to take over. Left alone for a while, the music starts driving itself.</p>`,
+   html: `<p>This map runs from <b>calm</b> (bottom) to <b>driving</b> (top) and from <b>dark</b> (left) to <b>bright</b> (right). Click anywhere and <b>self-drive</b> steers the music there one change at a time, through the drums, bass, tempo, scale, timbre and so on; <b>double-click</b> to jump straight there at the next bar line.</p>`,
    acts: [['Start self-drive', () => { drv.goal = genreClamp({E: 0.62, B: 0.5}); drv.arc = null; drv.rush = false; if (!drv.on) setDrive(true); }]]},
   {title: 'Genres', id: 'genre', spot: () => $('newBox'), enter() { setBare(false); },   // (self-drive, started on the card before, keeps going)
    html: `<p>A <b>genre</b> adds nothing new: it only <b>limits you to part of the settings</b>, the tempos, sounds and scales that suit it, and to its patch of the map. Randomise, the sliders and self-drive then stay inside it.</p><p>The <b>Genre</b> button shows them all on the map, from dark ambient at the bottom left to uplifting trance at the top right. Click it again to let go.</p>`,
-   acts: ['trance', 'techno', 'down', 'ambient'].map(k => [`Try ${GENRES[k].name.toLowerCase()}`, () => { setGenre(k, true, true); newGenre(GENRES[k]); }])},
+   acts: ['fullon', 'minimal', 'down'].map(k => [`Try ${GENRES[k].name.toLowerCase()}`, () => { setGenre(k, true, true); newGenre(GENRES[k]); }])},
   {title: 'Over to you', last: true,
    html: `<p>The faders at the top right set each part's volume (click a name to mute it), and the <b>Rings</b> along the bottom mute single rings. <b>Space</b> plays and pauses${fsOK ? ', <b>H</b> hides the controls, and <b>F</b> fills the screen' : ', and <b>H</b> hides the controls'}. <b>Esc</b> stops self-drive, brings hidden controls back, and pressed twice stops the music. Under <b>More</b> you'll find how it all works, the equation behind it, and this tour again.</p>`}];
 // What has been introduced so far is all that shows: the controls panel by panel (Physics and Harmony from their own
