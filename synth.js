@@ -69,7 +69,7 @@ class BBModel {
     } else {
       w.set(this.theta);                        // drag-twist: offset grows with angle around the centre
     }
-    return {t0: m.t, tau: m.tau, amp: m.amp, ramp: m.kind !== 'twist', calm: Infinity, w};
+    return {t0: m.t, tau: m.tau, amp: m.amp, ramp: m.kind !== 'twist', calm: Infinity, w, src: m};   // (src: the message it came from, so a second view can rebuild it)
   }
 
   twistAt(t) {
@@ -672,6 +672,9 @@ class BBSynth {
   setRings(m) {
     // m.parts: the timbre, as [frequency ratio, amplitude, decay divisor] per partial (tau = dec / divisor)
     const NR = m.freq.length, sr = this.sr, P = m.parts || [[1, 1, 4.5], [2, 0.12, 7]], NP = P.length;
+    // the same rings and partials (a new note length, new notes): what is ringing carries on, retuned, rather than cut off
+    const keep = this.yl1 && this.NR === NR && this.NP === NP && this.pl && this.pl.length === m.pan.length;
+    const was = keep ? {yl1: this.yl1, yl2: this.yl2, yr1: this.yr1, yr2: this.yr2, active: this.active} : null;
     this.NR = NR; this.NP = NP; this.freq = Float64Array.from(m.freq); this.T = m.T; this.nb = m.nb; this.pool.setRings(NR);
     this.c1 = new Float64Array(NR * NP); this.c2 = new Float64Array(NR * NP);
     this.w = new Float64Array(NR * NP); this.lr = new Float64Array(NR * NP); this.pa = new Float64Array(NR * NP);
@@ -689,6 +692,7 @@ class BBSynth {
     this.d1l = new Float64Array(NR * NP * 128); this.d0l = new Float64Array(NR * NP * 128); this.d1r = new Float64Array(NR * NP * 128); this.d0r = new Float64Array(NR * NP * 128);
     this.b0 = new Float64Array(NR); this.b1 = new Float64Array(NR); this.off = new Float32Array(N);
     this.last = new Float64Array(N); this.lastOk = false; this.queue.clear(); this.open = new Array(NR).fill(null); this.qn = 0;
+    if (was) Object.assign(this, was);   // (the landing finder starts afresh from here, as before: the landings ahead are found again)
   }
 
   setGains(amp) {                                     // per-ring level (0 = muted); each ball gets level / balls in ring
@@ -847,6 +851,200 @@ class BBEngine {
     const c = this.clock;
     this.synth.render(L, R, n, c.simAnchor + (ctxTime - c.acAnchor), c.running && this.model.N > 0, this.model);
     if (this.synth.meters) { if (this.onMeter) this.onMeter(this.synth.meters); this.synth.meters = null; }
+  }
+}
+
+// ---- Max for Live: the same decisions as BBEngine, played as MIDI notes instead of sound. Every note is stamped with
+// the beat of Live's song position it belongs to, and sent a little ahead; Max holds each one back until Live's
+// transport reaches its beat, so the timing is Live's own, whatever the browser is doing.
+//   rings: one MIDI channel per ring (1 to 12), its note as in the app, velocity = how much of the ring lands
+//   drums: channel 16, on the first 16 pads of a Drum Rack (kick C1 36, rim C#1 37, snare D1 38, clap D#1 39, closed hat F#1 42,
+//          shaker G#1 44, open hat A#1 46, conga B1 47), or General MIDI (shaker 70, conga 63)
+//   sub: channel 13 (the sine under the kick, on the key's root);  bass: channel 14;  drone: channel 15, held notes,
+//   with CC 1 = how in step the balls are (the bloom) and CC 11 = its swell
+const MIDI_PART = {rings: 0, drums: 1, bass: 2, drone: 3, sub: 4};
+const MIDI_CH = {drums: 15, bass: 13, drone: 14, sub: 12};
+const PAD_NOTE = [36, 38, 39, 42, 46, 44, 37, 47], GM_NOTE = [36, 38, 39, 42, 46, 70, 37, 63];   // kick snare clap hatC hatO shaker rim conga
+const LEVEL_UNITY = {rings: 0.8, drone: 0.5, bass: 0.6, drums: 0.3};     // the app's usual levels: velocity as made there
+const midiOf = f => Math.max(0, Math.min(127, Math.round(69 + 12 * Math.log2(f / 440))));
+class BBEvents {
+  constructor() {
+    this.model = new BBModel(); this.beat = new BBBeat(100); this.bass = new BBBass(100); this.drone = new BBDrone(100);
+    this.clock = {simAnchor: 0, beatAnchor: 0, simBpm: 120, running: false};
+    this.later = []; this.q = null; this.R = null; this.lvRings = 1; this.lvDrone = 0.5;
+    this.opt = {vel: true, drums: PAD_NOTE.slice()};
+    this.out = []; this.offs = new Map(); this.Bdone = null;
+    this.dr = {cs: 0, notes: [], key: '', cc1: -1, cc11: -1, ccB: -1e9};
+    this.count = 0;
+  }
+  sim(B) { const c = this.clock; return c.simAnchor + (B - c.beatAnchor) * 60 / c.simBpm; }
+  beatOf(t) { const c = this.clock; return c.beatAnchor + (t - c.simAnchor) * c.simBpm / 60; }
+  handle(m, scheduled) {
+    if (!scheduled && LATEST_WINS.has(m.cmd) && this.later.length) {           // (as in BBEngine: the newest copy wins)
+      let replaced = false;
+      for (const b of this.later) for (let k = 0; k < b.msgs.length; k++) if (b.msgs[k].cmd === m.cmd) { b.msgs[k] = m; replaced = true; }
+      if (replaced) return;
+    }
+    switch (m.cmd) {
+      case 'many': for (const x of m.msgs) this.handle(x); break;
+      case 'clock': this.setClock(m); break;
+      case 'at':                                   // settings for a bar line; while stopped (or meant for now) they land at once
+        if (!this.clock.running || m.t < -1e8) { for (const x of m.msgs) this.handle(x, true); break; }
+        this.later.push(m); this.later.sort((a, b) => a.t - b.t); break;
+      case 'voice': this.setRings(m); break;
+      case 'gains': this.setGains(m.amp); break;
+      case 'groove': this.q = m.q && m.q.g > 0 ? m.q : null; this.beat.configure(m.beat); break;
+      case 'synth': this.lvRings = m.level == null ? 1 : m.level; this.lvDrone = m.drone || 0; this.drone.set({amt: m.drone || 0, f: m.droneHz, ...(m.droneSet || {})}); break;
+      case 'drone': this.drone.set(m); break;
+      case 'bass': this.bass.configure(m); break;
+      case 'midiopt': Object.assign(this.opt, m.opt); break;
+      case 'mix': case 'kit': case 'kitset': case 'audition': break;
+      default: this.model.apply(m); if (m.cmd === 'setup') this.setRings(m);
+    }
+  }
+  setClock(m) {
+    const was = this.clock.running;
+    this.clock = {simAnchor: m.simAnchor, beatAnchor: m.beatAnchor, simBpm: m.simBpm || this.clock.simBpm, running: !!m.running};
+    if (was && !this.clock.running) this.stopAll();
+    else if (!was && this.clock.running) this.Bdone = m.startB != null ? m.startB : null;   // (from where playing began)
+  }
+  setRings(m) {
+    const NR = m.freq.length, N = m.pan.length;
+    this.R = {NR, freq: Float64Array.from(m.freq), dec: Float64Array.from(m.dec), count: m.count, ringOf: m.ring, panOf: m.pan,
+      pl: new Float32Array(N), pr: new Float32Array(N), amp: new Float64Array(NR), ampMax: 1, off: new Float32Array(N), last: new Float64Array(N),
+      b0: new Float64Array(NR), b1: new Float64Array(NR), queue: new Map(), qn: 0, open: new Array(NR).fill(null), lastOk: false, prevT1: -1, dU: 0, fresh: true};
+    this.setGains(m.amp);
+  }
+  setGains(amp) {
+    const R = this.R; if (!R) return;
+    R.amp = Float64Array.from(amp); R.ampMax = Math.max(1e-12, ...amp);
+    for (let b = 0; b < R.pl.length; b++) { const a = amp[R.ringOf[b]] / R.count[R.ringOf[b]]; R.pl[b] = a * (1 - R.panOf[b]); R.pr[b] = a * (1 + R.panOf[b]); }
+  }
+  level(part) { return part === 'rings' ? this.lvRings : part === 'drone' ? this.lvDrone : part === 'bass' ? this.bass.level : this.beat.on ? this.beat.level : 0; }
+  velMul(part) {                     // a part's level shapes its velocities (gently); at 0 (or muted) it plays nothing
+    const l = this.level(part);
+    if (!(l > 0)) return 0;
+    return this.opt.vel ? Math.max(0.5, Math.min(1.4, Math.sqrt(l / LEVEL_UNITY[part]))) : 1;
+  }
+  emit(B, part, status, d1, d2) { this.out.push(B, part, status, d1, d2); }
+  take() { const o = this.out; this.out = []; return o; }
+  // a note: on now, off after dur. The same note still sounding on that channel ends just before the new one starts
+  note(part, ch, n, vel, t, dur, legato) {
+    if (!(vel >= 0.5)) return;
+    n = Math.max(0, Math.min(127, Math.round(n))); vel = Math.max(1, Math.min(127, Math.round(vel)));
+    const B = this.beatOf(t), key = part * 4096 + ch * 128 + n, o = this.offs.get(key);
+    if (o) { this.emit(Math.min(o.B, B - 0.002), part, 0x80 | ch, n, 0); this.offs.delete(key); }
+    if (legato) for (const [, p] of this.offs) if (p.part === part && p.ch === ch) p.B = Math.max(p.B, this.beatOf(t + 0.012));
+    this.emit(B, part, 0x90 | ch, n, vel);
+    this.offs.set(key, {B: this.beatOf(t + Math.max(0.02, dur)), part, ch, n});
+    this.count++;
+  }
+  flushOffs(Bupto) { for (const [key, o] of this.offs) if (o.B <= Bupto) { this.emit(o.B, o.part, 0x80 | o.ch, o.n, 0); this.offs.delete(key); } }
+  flushLater() { while (this.later.length) for (const m of this.later.shift().msgs) if (m.cmd !== 'clock') this.handle(m, true); }
+  stopAll() {                        // the transport stopped: everything sounding ends now (beat -1: at once)
+    for (const [, o] of this.offs) this.emit(-1, o.part, 0x80 | o.ch, o.n, 0);
+    this.offs.clear();
+    for (const n of this.dr.notes) this.emit(-1, MIDI_PART.drone, 0x80 | MIDI_CH.drone, n, 0);
+    Object.assign(this.dr, {notes: [], key: '', cc1: -1, cc11: -1, ccB: -1e9});
+    if (this.R) { this.R.lastOk = false; this.R.queue.clear(); }
+    this.flushLater(); this.Bdone = null;
+  }
+  // Everything up to Live's beat Bahead (Bnow: where the transport is now). Settings waiting for a bar line land
+  // exactly there, between two windows, as in the sound engine.
+  advance(Bnow, Bahead) {
+    if (!this.clock.running) { this.flushLater(); return; }
+    if (this.Bdone === null || this.Bdone < Bnow - 2 || this.Bdone > Bahead + 2) this.Bdone = Bnow;   // started, or the song position jumped
+    for (let guard = 0; this.Bdone < Bahead - 1e-9 && guard < 600; guard++) {
+      let t0 = this.sim(this.Bdone);
+      while (this.later.length && this.later[0].t <= t0 + 1e-9) {
+        for (const m of this.later.shift().msgs) this.handle(m, true);
+        if (!this.clock.running) return;
+        t0 = this.sim(this.Bdone);
+      }
+      let t1 = Math.min(this.sim(Bahead), t0 + 0.025);
+      if (this.later.length && this.later[0].t < t1) t1 = this.later[0].t;
+      if (!(t1 > t0 + 1e-7)) t1 = t0 + 1e-6;
+      if (this.model.N) { this.rings(t0, t1); this.drums(t0, t1); this.bassline(t0, t1); this.droneNotes(t0, t1); }
+      this.Bdone = this.beatOf(t1);
+    }
+    this.flushOffs(this.Bdone);
+  }
+  // the rings: the landing finder of BBSynth.renderRings (merging, quantising), each landing a note
+  rings(t0, t1) {
+    const R = this.R, model = this.model;
+    if (!R || model.NR !== R.NR || model.N !== R.pl.length) return;
+    const NR = R.NR, look = Math.max(this.q ? this.q.g : 0, MERGE), ring = model.ring, off = R.off, N = model.N, last = R.last, open = R.open;
+    if (!R.lastOk || Math.abs(t0 - R.prevT1) > 1e-4) { R.dU = t0; R.queue.clear(); open.fill(null); R.fresh = true; }
+    const w0 = R.dU, w1 = t1 + look;
+    if (w1 > w0) {
+      model.prune(t0);
+      model.offsets(w1, off);
+      for (let i = 0; i < NR; i++) { R.b0[i] = model.ringBase(i, w0); R.b1[i] = model.ringBase(i, w1); }
+      for (let b = 0; b < N; b++) {
+        const i = ring[b], p1 = R.b1[i] + off[b], p0 = R.fresh ? R.b0[i] + off[b] : last[b], k = Math.ceil(p0);
+        last[b] = p1;
+        if (k < p1 && (R.pl[b] !== 0 || R.pr[b] !== 0)) {
+          const th = w0 + (k - p0) / (p1 - p0) * (w1 - w0), tq = this.q ? quantiseTime(th, this.q) : th;
+          let e = open[i];
+          if (!e || e.done || Math.abs(tq - e.t) > MERGE) { e = {t: tq, i, l: 0, r: 0, done: false}; open[i] = e; R.queue.set(R.qn++, e); }
+          else if (tq < e.t) e.t = tq;
+          e.l += R.pl[b]; e.r += R.pr[b];
+        }
+      }
+      R.dU = w1; R.fresh = false;
+    }
+    R.prevT1 = t1; R.lastOk = true;
+    const mul = this.velMul('rings'), ready = [];
+    for (const [key, e] of R.queue) if (e.t < t1) { ready.push(e); e.done = true; R.queue.delete(key); }
+    ready.sort((a, b) => a.t - b.t);
+    for (const e of ready) {
+      const i = e.i, a = R.amp[i];
+      if (!(a > 0) || !(mul > 0)) continue;
+      const v = (e.l + e.r) / (2 * a) * Math.sqrt(a / R.ampMax);                // the share of the ring landing, by the ring's level
+      this.note(MIDI_PART.rings, i % 12, midiOf(R.freq[i]), (1 + 126 * Math.min(1, v) ** 0.7) * mul, Math.max(e.t, t0), Math.max(0.15, Math.min(4, R.dec[i] * 0.5)));
+    }
+  }
+  drums(t0, t1) {
+    const B = this.beat; if (!B.on || !B.rows) return;
+    const mul = this.velMul('drums'); if (!(mul > 0)) return;
+    for (const h of B.hits(t0, t1)) {
+      const vn = Math.min(1, h.v / Math.max(1e-6, B.level));
+      if (h.i === 8) { if (B.subHz > 0) this.note(MIDI_PART.sub, MIDI_CH.sub, midiOf(B.subHz), 127 * vn * mul, h.t, 0.4); }
+      else this.note(MIDI_PART.drums, MIDI_CH.drums, this.opt.drums[h.i] || PAD_NOTE[h.i], 127 * vn * mul, h.t, 0.06);
+    }
+  }
+  bassline(t0, t1) {
+    const S = this.bass; if (S.style === 'off' || !this.model.T) return;
+    const mul = this.velMul('bass');
+    for (let k = Math.floor(t0 / S.step) - 1; S.stepTime(k) < t1; k++) {
+      const tk = S.stepTime(k); if (tk < t0) continue;
+      const e = S.decide(k, this.model); if (!e || !(mul > 0)) continue;      // (decided even when silent: it remembers)
+      const gate = S.step * (S.style === 'rolling' ? 0.55 : 0.7 + 0.2 * S.slide);
+      this.note(MIDI_PART.bass, MIDI_CH.bass, midiOf(e.hz), (e.accent ? 127 : 22 + 100 * e.v) * mul, e.t, gate, e.slide);
+    }
+  }
+  // the drone: held notes (root, fifth and octave, or each ring's note), changed only where they differ; how in step
+  // the balls are comes as CC 1, rising and fading as the app's drone does, and its swell as CC 11
+  droneNotes(t0, t1) {
+    const D = this.drone, S = this.dr, mul = this.velMul('drone'), B = this.beatOf(t0);
+    const up = D.c > S.cs; S.cs += (D.c - S.cs) * (1 - Math.exp(-(t1 - t0) / Math.max(0.01, up ? D.rise : D.fade)));
+    let want = [];
+    if (mul > 0) {
+      if (D.voice === 'rings' && D.ringHz.length) want = [...new Set(D.ringHz.map(midiOf))].sort((a, b) => a - b).slice(0, 12);
+      else if (D.f > 0) { const r = midiOf(D.f); want = [r, r + 7, r + 12]; }
+    }
+    const key = want.join(',');
+    if (key !== S.key) {
+      for (const n of S.notes) if (!want.includes(n)) this.emit(B - 0.002, MIDI_PART.drone, 0x80 | MIDI_CH.drone, n, 0);
+      for (const n of want) if (!S.notes.includes(n)) this.emit(B, MIDI_PART.drone, 0x90 | MIDI_CH.drone, n, Math.round(Math.min(127, 96 * mul)));
+      S.notes = want; S.key = key;
+    }
+    if (S.notes.length && (B - S.ccB >= 0.06 || B < S.ccB)) {
+      const cc1 = Math.round(127 * Math.max(0, Math.min(1, S.cs))), cc11 = Math.round(127 * Math.min(1, (0.45 + 0.55 * S.cs) * Math.min(1, mul)));
+      if (cc1 !== S.cc1) { this.emit(B, MIDI_PART.drone, 0xB0 | MIDI_CH.drone, 1, cc1); S.cc1 = cc1; }
+      if (cc11 !== S.cc11) { this.emit(B, MIDI_PART.drone, 0xB0 | MIDI_CH.drone, 11, cc11); S.cc11 = cc11; }
+      S.ccB = B;
+    }
   }
 }
 

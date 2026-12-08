@@ -7,7 +7,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script>document.documentElement.classList.add('booting'); setTimeout(() => document.documentElement.classList.remove('booting'), 4000);</script>
 <style>
+html.booting .app{visibility:hidden}
 /* VOICE  a composer's instrument: calm, tactile, a little like a garden at night
    IDEA   a tray of seeds on a carved earthen floor, each ring tuned like a row of bells
    PICTURE the live isometric arena (round, on one level floor, each ring hopping at its own speed), sound locked to it
@@ -19,6 +21,13 @@
 :root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;overflow:hidden}
+/* Max for Live: no tour or full screen in the operator's window (Max places the windows); the projector is the arena alone */
+html.host #tourBtn,html.host #fsBtn,html.host #latWarn{display:none!important}
+html.proj .app>:not(.stage),html.proj .stage>:not(#c),html.proj dialog{display:none!important}
+html.proj,html.proj *{cursor:none!important}
+html.proj .stage canvas{pointer-events:none}
+html.proj #c{opacity:0;transition:opacity .8s}
+html.proj.synced #c{opacity:1}
 body{background:var(--bg);color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif}
 [hidden]{display:none!important}
 h2{font:600 16px/1.2 Fraunces,Georgia,serif;margin:2px 0 4px}
@@ -164,6 +173,12 @@ select option:disabled{color:#5c5646}
 #tour .tacts button{border-color:var(--sage);color:#eaf3df;background:#2b3322}
 #tour .tacts button[aria-pressed=true]{background:#5e7d3c;border-color:#c2e09a;color:#fff;box-shadow:0 0 0 1px #c2e09a,0 0 10px rgba(194,224,154,.45)}
 #tour .tacts button[aria-pressed=false]{opacity:.75}
+/* card 1: Sound on sits above the text, centred, and calls for attention (a gold ring pulsing out, a little wiggle) until pressed */
+#tour .tacts.top{justify-content:center;margin:2px 0 12px}
+#tour .tacts.top button{font-size:1.08em;padding:.55em 1.6em;font-weight:600}
+#tour .tacts.top button[aria-pressed=false]{opacity:1;border-color:#e6c46a;color:#fff3cf;background:#3a3220;animation:callme 1.6s ease-in-out infinite}
+@keyframes callme{0%{box-shadow:0 0 0 0 rgba(230,196,106,.75);transform:rotate(0)}8%{transform:rotate(-4deg)}16%{transform:rotate(4deg)}24%{transform:rotate(-2deg)}32%{transform:rotate(0)}70%{box-shadow:0 0 0 14px rgba(230,196,106,0)}100%{box-shadow:0 0 0 0 rgba(230,196,106,0)}}
+@media (prefers-reduced-motion:reduce){#tour .tacts.top button[aria-pressed=false]{animation:none;box-shadow:0 0 0 2px #e6c46a,0 0 14px rgba(230,196,106,.6)}}
 #tour .tnav{display:flex;align-items:center;gap:8px;border-top:1px solid var(--edge);padding-top:9px}
 #tour .tstep{flex:1;text-align:center;font-size:12px;color:var(--soft);font-variant-numeric:tabular-nums}
 #tour .tnext{border-color:var(--sage);color:#eaf3df;background:#2b3322;min-width:5.5em}
@@ -636,6 +651,20 @@ const ftom = f => Math.round(69 + 12 * Math.log2(f / 440));
 const noteName = m => KEYS[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
 const $ = id => document.getElementById(id);
 const perfNow = () => performance.now() / 1000;
+// Inside Max for Live (?host=max) the page is the brain and the picture of a Max device: Live's transport is the clock,
+// the notes go out as MIDI (synth.js: BBEvents) and no sound is made here. view=projector is a second copy that only
+// draws the arena, full screen, mirroring the operator's (the one with the controls).
+const HOSTQ = new URLSearchParams(location.search), HOST = HOSTQ.get('host') === 'max', PROJ = HOST && HOSTQ.get('view') === 'projector', OPER = HOST && !PROJ;
+if (HOST) document.documentElement.classList.add('host', PROJ ? 'proj' : 'oper');
+let hostEng = OPER ? new BBEvents() : null, camOff = 0, projUp = false, mirrorDue = false, hostQuiet = false;
+const MIRROR_CMDS = new Set(['twist', 'drift', 'kick', 'calm']), mirrorQ = [];
+const hostOpt = {look: 0.12, pic: 0, vel: true};              // MIDI sent this far ahead (s); picture offset (s, + = later); levels shape velocity
+const hostT = {beats: 0, tempo: 120, playing: false, at: perfNow(), ok: false, stopB: null, startB: null};   // Live's song position (beats), as last read
+let mirrorSoonT = 0; const mirrorSoon = () => { if (!projUp || mirrorSoonT) return; mirrorSoonT = setTimeout(() => { mirrorSoonT = 0; mirrorSnap(); }, 40); };
+// The fixed start in Max for Live: a minimal techno piece made once by the app's own minimal techno generator (energy
+// 0.67, brightness 0.32) and kept as it came out: 9 rings in C sharp minor pentatonic, a rolling root bass on the
+// last two sixteenths of each beat, the closed hat and conga left out, 125 BPM (Live's tempo decides, though)
+const HOST_START = {"cfg":{"shape":"circle","base":7,"step":1,"nring":9,"bpm":125,"bars":8,"key":1,"oct":3,"scale":"minpent","spread":1,"timbre":"click","length":1,"chord":0},"twist":0,"muted":[],"groove":{"q":"q16","dq":"off","strength":1,"swing":0,"beat":"rings","drums":true,"level":0.32,"sub":true,"human":0,"drop":[3,7],"morph":null,"mods":{},"bass":"rolling","brate":1,"bbusy":0.4,"btone":0.45,"blev":0.71,"bres":0.22,"bslide":0,"broll":[false,false,true,true],"bnotes":"root","btrip":false},"synth":{"patch":"pure","m":{"bright":0.5,"res":0,"attack":0,"release":0.3,"width":0.7,"drive":0},"level":0.61,"space":0.2,"echo":0,"drone":0.34,"dr":{"listen":"groups","voice":"chord","wake":0.35,"rise":0.08,"fade":3,"reg":0,"lock":0.5}}};
 const clamp01 = x => Math.max(0, Math.min(1, x));
 const cycleOf = c => c.bars * 4 * 60 / c.bpm;
 
@@ -1146,7 +1175,7 @@ function newSound() {                      // harmony and sound: key, scale, reg
 // longer notes and more drone, or the reverse); brightness leans the scale, timbre, register, bass tone and drone octave.
 // keepTempo: Everything within a genre that's already fixed leaves the tempo alone.
 function newGenre(G, keepTempo = false, at = null) {
-  armGuard();
+  armOnce();
   const here = at || (drv.on ? drv.goal : (() => { try { return {E: energyNow(), B: brightNow()}; } catch (e) { return {E: 0.5, B: 0.5}; } })());
   const S = G.subs ? SUBGENRES[Math.random() < 0.8 ? genreAt(here, G.subs) : pick(G.subs)] : G;
   const p = nearestIn(here, [S]), E = (p.E - S.E[0]) / Math.max(0.01, S.E[1] - S.E[0]), B = p.B;   // E: how far up the subgenre's own stretch
@@ -1218,12 +1247,13 @@ let postQ = null;
 function flushPosts() { const q = postQ; postQ = null; if (q && node) node.port.postMessage(q.length === 1 ? q[0] : {cmd: 'many', msgs: q}); }
 function audioPost(m, transfer) {
   if (batch && m.cmd !== 'kit' && m.cmd !== 'audition') { batch.push(m); return; }
+  if (HOST) { if (hostEng) hostEng.handle(m); return; }          // (Max for Live: the MIDI engine; the projector has none)
   if (!node) { if (fb) fb.handle(m); return; }
   if ((transfer && transfer.length) || m.cmd === 'kit') { flushPosts(); node.port.postMessage(m, transfer || []); return; }
   if (!postQ) { postQ = []; queueMicrotask(flushPosts); }
   postQ.push(m);
 }
-function send(m) { if (!['clock', 'voice', 'gains', 'mix', 'groove', 'synth', 'at'].includes(m.cmd)) model.apply(m); audioPost(m); }
+function send(m) { if (!['clock', 'voice', 'gains', 'mix', 'groove', 'synth', 'at'].includes(m.cmd)) model.apply(m); audioPost(m); if (OPER && MIRROR_CMDS.has(m.cmd)) mirror({k: 'm', m}); }
 function droneHz() {                     // the chord's root (the key's, at home), with its fifth in the scale; otherwise the key's
   const sc = SCALES[cfg.scale] && SCALES[cfg.scale][1], d = cfg.chord || 0, r = sc ? sc[d % sc.length] : 0, root = sc && sc.includes((r + 7) % 12) ? r : 0;
   let f = mtof(12 * (cfg.oct + 1) + cfg.key + root); while (f > 130) f /= 2; return f * 2 ** (synthSt.dr.reg || 0);
@@ -1237,7 +1267,7 @@ const TIMBRE_FX = {pluck: [0.36, 0.07], bell: [0.5, 0.12], glass: [0.5, 0.12], m
 const roomOf = () => TIMBRE_FX[cfg.timbre] || [SPACE, 0];
 function synthMsg() { const D = synthSt.dr, [space, echo] = roomOf(); return {cmd: 'synth', patch: synthSt.patch, m: synthSt.m, level: mixMute.rings ? 0 : synthSt.level, space, echo, drone: mixMute.drone ? 0 : synthSt.drone ?? 0.5, droneHz: droneHz(), droneSet: {voice: D.voice, rise: D.rise, fade: D.fade, lock: 0.5, ringHz: droneRingHz()}, bpm: cfg.bpm, length: cfg.length}; }
 function sendSynth() { synthSt.echo = 0;   // (the echo is the timbre's own now, whatever an old save or a randomise asked for)
- audioPost(synthMsg()); }
+ audioPost(synthMsg()); if (OPER) mirrorSoon(); }
 
 // ---------------------------------------------------------------- current state built from cfg
 let grid = null, balls = [], NR = 0, counts = [], nb = [], freq = [], dec = [], ampBase = [], amp = [], col = [], hsl = [], chips = [], score = null;
@@ -1262,10 +1292,11 @@ function applyVoice(live, lazyGain) {
   score = analyse(cfg, grid, freq);
   if (live) { audioPost(voiceMessage('voice')); audioPost({cmd: 'drone', f: droneHz(), ringHz: droneRingHz()}); sendSynth();   // (a new timbre brings its own room)
   lastSetup = voiceMessage('setup'); sendGroove(); syncGroove(); }
-  const gain = () => { try { computeGain(); } catch (e) { console.error(e); eqGain = 0.5; } };
+  const gain = () => { if (HOST) return; try { computeGain(); } catch (e) { console.error(e); eqGain = 0.5; } };
   clearTimeout(gainTimer);
   if (lazyGain) gainTimer = setTimeout(gain, 250); else gain();   // while dragging the floor: once it settles
   renderVoices(); renderSummary(); refreshSoon();
+  if (OPER) mirrorSoon();
 }
 let reMorph = null;                        // a new arena (rings or shape): the old floor and the balls glide into the new one
 const REMORPH = 1.1;
@@ -1359,7 +1390,7 @@ function bassSpec() {          // the bass register: each ring's note folded int
   const hz = freq.map(f => { let x = f; while (x >= 2 * root) x /= 2; while (x < root) x *= 2; return x; });
   return {cmd: 'bass', style: (groove.bass || 'off') === 'off' ? 'off' : 'rolling', step: 60 / cfg.bpm / 4 / (groove.brate || 1) * (groove.btrip ? 2 / 3 : 1), roll: groove.broll || [false, true, true, true], notes: groove.bnotes || 'array', res: 0.3, slide: 0, busy: groove.bbusy, tone: groove.btone, level: mixMute.bass ? 0 : groove.blev, swing: groove.btrip ? 0 : groove.swing, root, hz, w: amp.map(a => a / mx)};
 }
-function sendGroove() { const b = beatSpec(), bs = bassSpec(); audioPost({cmd: 'groove', q: quantSpec(), beat: b}); audioPost(bs); vizBeat.configure(b); vizBass.configure(bs); refreshSoon(); }
+function sendGroove() { const b = beatSpec(), bs = bassSpec(); audioPost({cmd: 'groove', q: quantSpec(), beat: b}); audioPost(bs); vizBeat.configure(b); vizBass.configure(bs); refreshSoon(); if (OPER) mirrorSoon(); }
 const vizBeat = new BBBeat(100);           // the same beat, for the picture: tells the floor when each drum hits
 const vizBass = new BBBass(100);           // and the same bass decisions, so the floor can show which ring chose each note
 function syncGroove() {
@@ -1383,16 +1414,18 @@ function syncGroove() {
 }
 
 // ---------------------------------------------------------------- clock
-let paused = true, src = 'perf', simAnchor = 0.35, realAnchor = perfNow(), acAnchor = 0, lastC = 1, prevTau = 0;
+let paused = true, src = HOST ? 'host' : 'perf', simAnchor = 0.35, realAnchor = perfNow(), acAnchor = 0, lastC = 1, prevTau = 0, beatAnchor = 0, simBpm = 120;
 function audioNow() {
   const ts = ac.getOutputTimestamp ? ac.getOutputTimestamp() : null;
   if (ts && ts.performanceTime > 0) return ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
   return ac.currentTime - (ac.outputLatency || 0);
 }
-const simNow = () => paused ? simAnchor : src === 'audio' ? simAnchor + audioNow() - acAnchor : simAnchor + perfNow() - realAnchor;
+const simNow = () => paused ? simAnchor : src === 'audio' ? simAnchor + audioNow() - acAnchor : src === 'host' ? simAnchor + (hostHeard() - beatAnchor) * 60 / simBpm : simAnchor + perfNow() - realAnchor;
 function anchor(t) {
   simAnchor = t; realAnchor = perfNow(); if (ac) acAnchor = audioNow();
-  audioPost({cmd: 'clock', simAnchor, acAnchor, running: audioOn && !paused});
+  if (HOST) { beatAnchor = hostHeard(); simBpm = cfg.bpm; }       // (sim time follows Live's beats from here)
+  audioPost({cmd: 'clock', simAnchor, acAnchor, beatAnchor, simBpm, running: audioOn && !paused, startB: HOST ? hostT.startB : null});
+  if (OPER) mirror({k: 'clock', c: clockState()});
 }
 const restart = () => { lastC = 1; if (paused) simAnchor = 0; else anchor(0); };
 
@@ -1426,8 +1459,9 @@ function retime(oldT) {
   if (!(Math.abs(k - 1) > 1e-9)) return;
   const t = simNow();
   send({cmd: 'tempo', k});
-  if (paused) { simAnchor = t * k; audioPost({cmd: 'clock', simAnchor, acAnchor: ac ? audioNow() : 0, running: false}); } else anchor(t * k);
+  anchor(t * k);
   applyVoice(true); sendSynth();
+  if (OPER) mirrorSnap();
 }
 function want(part, obj, after) {
   next[part] = obj; if (after !== undefined) next.after = after;
@@ -1467,7 +1501,7 @@ function placePendFills(frac) {
 function barLen() { return 240 / cfg.bpm; }
 // how far ahead of a bar line a change is sent. With the screen asleep the page only wakes on the engine's ~20-a-second
 // messages (drawing stops), so it reaches further ahead then, to be sure of catching every bar line
-function leadTime() { return audioOn && ac ? Math.max(document.hidden ? 0.35 : 0, 0.07 + (ac.outputLatency || 0) + (ac.baseLatency || 0)) : 0; }
+function leadTime() { if (HOST) return hostLead(); return audioOn && ac ? Math.max(document.hidden ? 0.35 : 0, 0.07 + (ac.outputLatency || 0) + (ac.baseLatency || 0)) : 0; }
 let pendSpan = 1, pendIx = null;       // the moment (sim time) a waiting change belongs to
 function checkPending() {
   if (!pendingCount() || paused) { pendIx = null; return; }
@@ -1557,6 +1591,7 @@ function tempoGlide(now) {
   const d = drv.bpmTo - cfg.bpm;
   if (Math.abs(d) < 0.01) { drv.bpmTo = null; return; }
   const by = now < drv.fastUntil ? 2 : 0.25 + 0.75 * drv.pullP, oldT = cycleOf(cfg), v = +(cfg.bpm + Math.sign(d) * Math.min(by, Math.abs(d))).toFixed(2);
+  if (HOST) { hostWantTempo(v, null); return; }
   cfg.bpm = v; if (next.cfg) next.cfg.bpm = v;
   retime(oldT); $('bpm').value = v; $('bpmOut').textContent = FMT.bpm(v);
 }
@@ -1564,8 +1599,9 @@ function tempoGlide(now) {
 // Randomise, self-drive) and the music sits outside the genre's part for a moment, it jumps back inside at the next bar
 // line, to the nearest spot a little way in (or self-drive's goal, when that is inside). Your own changes to a control
 // are left alone: touching one stands the guard down until the computer next changes things.
-const guard = {armed: false, since: 0, at: 0, jump: false};
+const guard = {armed: false, since: 0, at: 0, jump: false, once: false};
 const armGuard = () => { guard.armed = true; guard.since = 0; };
+const armOnce = () => { guard.once = true; guard.armed = false; guard.jump = false; guard.since = 0; };   // (Randomise, picking a genre: checked once, as the change lands)
 for (const ev of ['input', 'change']) document.addEventListener(ev, e => { if (e.isTrusted && e.target.closest && e.target.closest('.side, .mixer, .bottom')) guard.armed = false; }, true);
 function genreGuardTick() {
   const R = genreRects(), now = perfNow();
@@ -1912,7 +1948,7 @@ function driveJump(tc) {
   { const tl = driveLevers().find(l => l.key === 'tempo');            // the tempo jumps too, straight to where the energy puts it
     if (tl && canMove(tl)) {
       const lim = GEN() ? GEN().bpm : [40, 180], v = Math.round(clamp(60 + 90 * tl.to(E, C, B), lim[0], lim[1])); drv.bpmTo = null;
-      if (Math.abs(v - cfg.bpm) >= 1) { const oldT = cycleOf(cfg); cfg.bpm = v; if (next.cfg) next.cfg.bpm = v; retime(oldT); $('bpm').value = v; $('bpmOut').textContent = FMT.bpm(v); drv.last.tempo = n; said.push(`the tempo jumps to ${v} BPM`); }
+      if (Math.abs(v - cfg.bpm) >= 1) { const oldT = cycleOf(cfg); if (HOST) hostWantTempo(v, null); else { cfg.bpm = v; if (next.cfg) next.cfg.bpm = v; retime(oldT); } $('bpm').value = v; $('bpmOut').textContent = FMT.bpm(v); drv.last.tempo = n; said.push(`the tempo jumps to ${v} BPM`); }
     } }
   for (let it = 0; it < 40; it++) {
     const cands = driveLevers().filter(l => canMove(l) && (tries[l.key] || 0) < 8)
@@ -1942,6 +1978,7 @@ function commit(tb) {                    // tb: the bar line (sim time) the chan
   batch = [];
   try {
     if (nc) {
+      if (HOST && Math.abs(nc.bpm - cfg.bpm) > 0.004) { if (!hostQuiet) hostWantTempo(nc.bpm, tb); nc.bpm = cfg.bpm; }   // (Live's tempo is the master: asked for, and followed when it changes)
       const rhythm = rhythmChange(nc), counted = !rhythm && countsChange(nc), oldT = cycleOf(cfg);
       Object.assign(cfg, nc);
       if (rhythm) { build(); lastC = 1; if (tb === null) restart(); else anchor(simNow() - tb); }
@@ -1962,6 +1999,27 @@ function commit(tb) {                    // tb: the bar line (sim time) the chan
     if (msgs.length) audioPost(tb === null ? {cmd: 'at', t: -1e9, msgs} : {cmd: 'at', t: tb, msgs});
   }
   syncInputs(); syncGroove(); syncSynth(); showPending(); refreshSoon();
+  guardNow(tb);
+  if (OPER) mirrorSnap();
+}
+// With a genre fixed, a change the computer made (Randomise, picking the genre) that lands the music outside the genre's
+// patch of the map is pulled back inside at the same bar line, as part of the same change, and that's the end of it:
+// nothing changes again a bar later (only self-drive keeps watching, since it is changing things anyway)
+let guardIn = false;
+function guardNow(tb) {
+  if (guardIn || !guard.once || pendingCount()) return;
+  guard.once = false;
+  if (drv.jump || (tour && tour.on)) return;
+  const R = genreRects(); if (!R) return;
+  let here; try { here = {E: energyNow(), B: brightNow()}; } catch (e) { return; }
+  if (R.some(r => inRect(here, r, 0.02))) return;
+  const inner = R.map(r => ({B: [r.B[0] + Math.min(0.05, (r.B[1] - r.B[0]) / 3), r.B[1] - Math.min(0.05, (r.B[1] - r.B[0]) / 3)], E: [r.E[0] + Math.min(0.05, (r.E[1] - r.E[0]) / 3), r.E[1] - Math.min(0.05, (r.E[1] - r.E[0]) / 3)]}));
+  const goal = nearestIn(here, inner), note = $('driveNote').textContent;
+  drv.goal = {E: +goal.E.toFixed(2), B: +goal.B.toFixed(2)}; drv.arc = null;
+  guardIn = true;
+  try { driveJump(tb); } catch (e) { console.error(e); } finally { guardIn = false; }
+  guard.since = 0; guard.at = perfNow(); guard.jump = false;
+  $('driveNote').textContent = note;
 }
 
 // ---------------------------------------------------------------- drawing
@@ -2076,6 +2134,7 @@ function nudgeView(daz, del, dzoom) {
   view.az += daz; view.el = Math.max(-1.0, Math.min(1.3, view.el + del)); view.zoom = Math.max(0.5, Math.min(5, view.zoom * dzoom));
   $('viewReset').hidden = !viewMoved();
   if (stillCam) setView(0);
+  if (OPER) mirror({k: 'view', v: {...view}});
 }
 function setView(t) {
   const el = Math.max(0.06, Math.min(1.52, EL_LO + (EL_HI - EL_LO) * (0.5 - 0.5 * Math.cos(2 * Math.PI * t / 31)) + view.el)), fit = fitAt(el);
@@ -2115,6 +2174,7 @@ const overlayMode = () => matchMedia('(min-width: 900px)').matches;
 function viewRegion() {
   VX = 0; VY = 0; VW = W; VH = H;
   const app = $('app');
+  if (PROJ) return;
   if (overlayMode()) {
     const st = stage.getBoundingClientRect(), tb = $('topbar').getBoundingClientRect();
     app.style.setProperty('--topB', Math.round(tb.bottom - st.top + 8) + 'px');
@@ -2162,7 +2222,7 @@ function layout() {
   const g = shadow.getContext('2d'), sg = g.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
   sg.addColorStop(0, 'rgba(0,0,0,.6)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = sg; g.fillRect(0, 0, S, S);
-  drawBackground(); makeLight(); camFloor = camOrder = NaN; if (stillCam) setCam(cam); else setView(perfNow());
+  drawBackground(); makeLight(); camFloor = camOrder = NaN; if (stillCam) setCam(cam); else setView(camNow());
 }
 function drawBackground() {
   sky = document.createElement('canvas'); sky.width = cv.width; sky.height = cv.height;
@@ -2290,7 +2350,7 @@ function qualityWatch(ms, now) {
 function frame() {
   requestAnimationFrame(frame); frameN++;
   const now = perfNow(); if (frameAt) frameDt += (Math.min(0.05, now - frameAt) - frameDt) * 0.1; frameAt = now;   // the display's frame interval, smoothed
-  try { checkPending(); driveTick(); } catch (e) { console.error(e); }
+  try { if (OPER) hostTick(); checkPending(); driveTick(); } catch (e) { console.error(e); }
   if (!bg || !W) return;
   const t0 = performance.now();
   try { draw(); } catch (e) {
@@ -2323,7 +2383,7 @@ function stepReMorph() {
 function draw() {
   if (morph) stepMorph();
   if (reMorph) stepReMorph();
-  if (!stillCam) setView(perfNow());
+  if (!stillCam) setView(camNow());
   // drawn for the moment this frame reaches the screen (about one frame from now), so light and sound meet: the audio
   // clock is already the time being heard (the output timestamp, latency included)
   const T = cycleOf(cfg), vis = simNow() + (paused ? 0 : frameDt), tau = ((vis % T) + T) % T;
@@ -2395,7 +2455,7 @@ function draw() {
   if (audioOn && perfNow() - cohSent > 0.066) { cohSent = perfNow(); audioPost({cmd: 'drone', c: paused ? 0 : cohN, w: ringW.map(v => paused ? 0 : +wk(v).toFixed(3))}); }
   // the drone is the glow behind the arena: as bright as the drone actually sounds right now (its level, the coherence,
   // stepping aside under the balls, muted or not), measured from the engine's output
-  const dLive = audioOn && !paused && perfNow() - meterAt < 0.5 ? Math.min(1, meterRaw[3] / 0.07) : 0;
+  const dLive = HOST ? (paused || mixMute.drone ? 0 : Math.min(1, (synthSt.drone ?? 0.5) * (0.45 + 0.55 * cohS) * 0.14 / 0.07)) : audioOn && !paused && perfNow() - meterAt < 0.5 ? Math.min(1, meterRaw[3] / 0.07) : 0;
   droneGlow += (dLive - droneGlow) * (dLive > droneGlow ? 0.2 : 0.04);
   cx.setTransform(1, 0, 0, 1, 0, 0); cx.drawImage(sky, 0, 0); cx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (droneGlow > 0.01) {
@@ -2667,7 +2727,7 @@ function drawFloorFx(vis, T, tau) {
 }
 
 // ---------------------------------------------------------------- audio: per-ball resonators in an AudioWorklet (synth.js) = the equation
-let ac = null, audioOn = false, master = null;
+let ac = null, audioOn = OPER, master = null;          // (in Max for Live the MIDI engine is always on: Live's transport starts and stops it)
 // Phones only let audio start inside the tap itself, so the context is created and resumed synchronously there,
 // with a one-sample silent buffer to unlock it, before the engine (synth.js) is fetched.
 function ensureContext() {
@@ -2680,7 +2740,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && ac
 let engineReady = null;
 // Until Play has been pressed once, clicking or changing anything else makes the Play button wobble and send out rings
 // (at most every few seconds), so it's clear where the sound starts
-let everPlayed = false, nudgeAt = -1e9;
+let everPlayed = HOST, nudgeAt = -1e9;
 for (const ev of ['pointerdown', 'input', 'keydown']) document.addEventListener(ev, e => {
   if (everPlayed || audioOn) { everPlayed = true; return; }
   const b = $('sound'); if (e.target === b || b.contains(e.target) || (e.target.closest && e.target.closest('#tour')) || (ev === 'keydown' && (e.key === ' ' || e.key === 'Escape'))) return;
@@ -2739,6 +2799,7 @@ async function kitPrefetch() { for (const k of KIT_SETS) { try { await kitDecode
 // ---------------------------------------------------------------- transport
 // One button: play (sound and picture) or pause both. If sound can't start here, the picture plays anyway.
 $('sound').addEventListener('click', async e => {
+  if (HOST) { hostPost('bb_transport', paused ? 1 : 0); return; }
   const btn = e.currentTarget, wantPlay = !audioOn;
   try {
     const t = simNow();
@@ -2769,7 +2830,7 @@ function setPaused(v) {
 
 // ---------------------------------------------------------------- perturbations
 const armText = v => v === 0 ? 'none' : `${v > 0 ? '+' : '−'}${Math.abs(v)} arm${Math.abs(v) > 1 ? 's' : ''}`;
-function setHeld(v, dur = 1.2) { held = v ? 1 : 0; v = held; $('twistBtn').setAttribute('aria-pressed', !!v); send({cmd: 'twist', to: v * TWIST, t: simNow(), dur: paused ? 0 : dur}); refreshSoon(); }
+function setHeld(v, dur = 1.2) { held = v ? 1 : 0; v = held; $('twistBtn').setAttribute('aria-pressed', !!v); $('twistBtn').textContent = v ? 'Spiral on' : 'Spiral'; send({cmd: 'twist', to: v * TWIST, t: simNow(), dur: paused ? 0 : dur}); refreshSoon(); }
 $('twistBtn').addEventListener('click', () => setHeld(held ? 0 : 1));
 $('shake').addEventListener('click', () => {
   tourHook('shake');
@@ -2860,7 +2921,7 @@ function endDrag(e, cancelled) {
     if (Math.hypot(gx, gy) < grid.Rm + 1.5) {
       const sigma = Math.max(2.5, grid.Rm / 5.5);
       send({cmd: 'kick', kind: 'poke', x: gx, y: gy, sigma, amp: 0.5, tau: healTau(), t}); tourHook('poke');
-      ripples.push({gx, gy, sigma, t0: perfNow()});
+      ripples.push({gx, gy, sigma, t0: perfNow()}); if (OPER) mirror({k: 'ripple', gx, gy, sigma});
     }
   }
   cv.classList.remove('dragging', 'vert'); tipEl.hidden = true; drag = null;
@@ -2878,7 +2939,7 @@ function setMute(i, m) {
   amp = ampBase.map((a, j) => muted.has(j) ? 0 : a);
   const chip = document.querySelector(`.chip[data-i="${i}"]`); if (chip) { chip.setAttribute('aria-pressed', !m); chip.title = chip.title.replace(/click to \w+$/, `click to ${m ? 'unmute' : 'mute'}`); }
   $('unmute').disabled = !muted.size;
-  audioPost({cmd: 'gains', amp}); lastSetup = voiceMessage('setup'); { const bs = bassSpec(); audioPost(bs); vizBass.configure(bs); } refreshSoon();
+  audioPost({cmd: 'gains', amp}); lastSetup = voiceMessage('setup'); if (OPER) mirrorSoon(); { const bs = bassSpec(); audioPost(bs); vizBass.configure(bs); } refreshSoon();
 }
 $('unmute').addEventListener('click', () => { muted.clear(); applyVoice(true); });
 $('soloOdd').addEventListener('click', () => {                 // the 1st, 3rd, 5th... voices; pressed again, the 2nd, 4th, 6th...
@@ -2955,7 +3016,7 @@ async function idbDo(mode, fn) {
 // A kit's eight files: fetched, or (where a page opened from disk can't fetch them) read from the kit's script copy
 const kitRaw = {}, kitDec = {}, kitPcm = {}, kitScriptP = {};
 let kitLive = null;                      // the kit the engine has
-function kitFiles(k) { return kitRaw[k] || (kitRaw[k] = Promise.all(KIT.map(([d]) => kitFile(k, d)))); }
+function kitFiles(k) { if (HOST) return Promise.resolve([]); return kitRaw[k] || (kitRaw[k] = Promise.all(KIT.map(([d]) => kitFile(k, d)))); }
 async function kitFile(k, d) {
   if (location.protocol !== 'file:') try { const r = await fetch(kitDir(k) + d + '.wav?v=' + KIT_VER); if (r.ok) return await r.arrayBuffer(); } catch (e) { /* the script copy, then */ }
   await kitScript(k);
@@ -3076,6 +3137,271 @@ $('kitSect').addEventListener('drop', async e => {     // several files, or a fo
   const items = [...(e.dataTransfer.items || [])].map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
   loadPack(items.length ? (await Promise.all(items.map(en => entryFiles(en)))).flat() : [...e.dataTransfer.files]);
 });
+
+// ---------------------------------------------------------------- Max for Live: the bridge, Live's clock, MIDI out, the projector
+// The Max device loads this page twice, in two windows: the operator's (?host=max, with every control, where the mouse
+// pokes) and the projector's (?host=max&view=projector, the arena alone, full screen on a second display, no pointer).
+// Max sends both the song position about 40 times a second; the operator's copy turns the balls into MIDI notes stamped
+// with Live's beats, and tells the projector's everything it needs to draw the same arena.
+const fin = x => x === null || x >= 1e299 ? Infinity : x, inf = x => x === Infinity ? 1e300 : x;   // (JSON has no Infinity)
+function hostBeats() { return hostT.ok ? hostT.beats + (hostT.playing ? (perfNow() - hostT.at) * hostT.tempo / 60 : 0) : 0; }
+function hostHeard() { return hostBeats() - hostOpt.pic * hostT.tempo / 60; }   // the beat being heard (and so drawn) right now
+function hostLead() { return hostOpt.look + Math.max(0, hostOpt.pic) + 0.08; }   // a bar-line change goes to the MIDI engine this far ahead
+const camNow = () => perfNow() + camOff;
+
+// ---- to and from Max: window.max where jweb has it (Max 8 and later); a maxmessage: link otherwise
+const BB_IN = ['bb_time', 'bb_params', 'bb_param', 'bb_opt', 'bb_mirror', 'bb_snapreq', 'bb_hello', 'bb_proj'];
+let hostBound = false;
+function hostBind() {
+  if (hostBound) return true;
+  const mx = window.max;
+  if (mx && typeof mx.bindInlet === 'function') { for (const n of BB_IN) mx.bindInlet(n, (...a) => hostRecv(n, a)); hostBound = true; }
+  return hostBound;
+}
+window.bbHost = (n, ...a) => hostRecv(n, a);            // (for Max's executejavascript, where jweb has no window.max)
+function hostPost(name, ...args) {
+  const mx = window.max;
+  if (mx && typeof mx.outlet === 'function') { try { mx.outlet(name, ...args); } catch (e) { console.error(e); } return; }
+  try { window.open('maxmessage:' + [name, ...args].map(a => encodeURIComponent(String(a))).join('/')); } catch (e) { /* no way out */ }
+}
+function hostRecv(n, a) {
+  try {
+    if (n === 'bb_time') hostTime(+a[0], +a[1], +a[2], +a[3] || 480);
+    else if (n === 'bb_mirror') { if (PROJ) projApply(JSON.parse(String(a[0]))); }
+    else if (n === 'bb_snapreq') { if (OPER) { projUp = true; mirrorSnap(); } }
+    else if (n === 'bb_proj') { if (OPER) projUp = !!+a[0]; }
+    else if (n === 'bb_param') { if (OPER) paramIn(String(a[0]), +a[1]); }
+    else if (n === 'bb_params') { if (OPER) paramsIn(JSON.parse(String(a[0]))); }
+    else if (n === 'bb_opt') hostOptIn(String(a[0]), +a[1]);
+    else if (n === 'bb_hello') hostPost('bb_ready', PROJ ? 'projector' : 'operator');
+  } catch (e) { console.error(e); hostPost('bb_log', `page error (${n}): ${e && e.message}`); }
+}
+function hostOptIn(k, v) {
+  if (k === 'pic') hostOpt.pic = clamp(v, -250, 500) / 1000;
+  else if (k === 'look') hostOpt.look = clamp(v, 30, 400) / 1000;
+  else if (k === 'vel') { hostOpt.vel = !!v; if (hostEng) hostEng.handle({cmd: 'midiopt', opt: {vel: hostOpt.vel}}); }
+  else if (k === 'drums') { if (hostEng) hostEng.handle({cmd: 'midiopt', opt: {drums: (v ? GM_NOTE : PAD_NOTE).slice()}}); }   // (0: the first 16 pads, 1: General MIDI)
+}
+
+// ---- Live's transport: the song position, tempo and play state, read by Max about 40 times a second. Between readings
+// the page counts on at the tempo, pulled gently towards each new reading, so the picture moves smoothly; a reading
+// more than an eighth note out means the song position moved (a loop, a jump): the music picks up from there.
+let hostSeen = 0;
+function hostTime(ticks, tempo, playing, res) {
+  const tPre = OPER && !paused ? simNow() : 0;             // (where the balls are, by the old reading: a jump carries on from here)
+  const B = ticks / res, now = perfNow(), pl = playing > 0, was = hostT.playing, pred = hostBeats();
+  if (!(tempo > 0)) tempo = hostT.tempo;
+  const jump = hostT.ok && was && pl && Math.abs(B - pred) > Math.max(0.25, 0.25 * tempo / 120);
+  const tempoNew = Math.abs(tempo - hostT.tempo) > 1e-6;
+  if (!hostT.ok || jump || pl !== was || tempoNew || !pl) { hostT.beats = B; hostT.at = now; }
+  else { const err = B - pred; hostT.beats = pred + clamp(0.08 * err, -0.004, 0.004); hostT.at = now; }
+  const first = !hostT.ok; hostT.ok = true; hostT.playing = pl; hostT.tempo = tempo; hostSeen = now; if (!pl) hostT.stopB = B;
+  if (!OPER) return;
+  if (tempoNew || first) hostTempoIn(tempo);
+  if (pl && paused) hostStart();
+  else if (!pl && !paused) hostStop();
+  else if (jump) { paused = true; simAnchor = tPre; anchor(tPre); hostStart(); }
+  hostTick(); bgTick();
+}
+// Started (or moved): the balls carry on from where they were, moved on to the same place in the cycle as Live's song
+// position (whole cycles from bar 1: with a 4-bar cycle the rings all land together on bars 1, 5, 9...)
+function hostStart() {
+  // where playing began: the stopped position, when it is that (so the first beat is played too, a moment late)
+  const now = hostBeats(), Bs = hostT.stopB != null && now - hostT.stopB > -0.01 && now - hostT.stopB < 0.5 ? hostT.stopB : now;
+  const bpm = cfg.bpm, CB = 4 * (cfg.bars >= 2 ? cfg.bars : 4), P = CB * 60 / bpm, want = (((Bs % CB) + CB) % CB) * 60 / bpm;
+  const ts = simAnchor + (((want - simAnchor) % P) + P) % P;    // the sim time at Bs
+  simAnchor = ts + (hostHeard() - Bs) * 60 / bpm;
+  hostT.startB = Bs; hostT.stopB = null;
+  setPaused(false); hostT.startB = null; hostShowState();
+}
+function hostStop() { setPaused(true); hostShowState(); }
+// Live's tempo changed (by the app's request, by hand, by automation): the balls carry on at the new speed
+function hostTempoIn(tempo) {
+  if (Math.abs(tempo - cfg.bpm) < 0.004) return;
+  // a bar-line change already on its way to the MIDI engine was made at the old tempo: the new one follows it (the
+  // balls' positions per beat don't depend on the tempo, so a moment's wait changes nothing you can hear or see)
+  if (hostEng && hostEng.later.length) { clearTimeout(hostTempoIn.t); hostTempoIn.t = setTimeout(() => hostTempoIn(hostT.tempo), 30); return; }
+  const oldT = cycleOf(cfg);
+  cfg.bpm = +tempo.toFixed(3); if (next.cfg) next.cfg.bpm = cfg.bpm;
+  retime(oldT); syncInputs(); hostShowState();
+}
+// A tempo the app wants (a slider, a randomise, self-drive) is asked of Live, at the bar line it belongs to
+function hostWantTempo(v, tb) {
+  v = clamp(+v, 20, 999);
+  const ask = () => hostPost('bb_tempo', v);
+  const dt = tb == null || paused ? 0 : (tb - simNow()) * 1000;
+  if (dt > 5) setTimeout(ask, dt); else ask();
+}
+function hostShowState() {
+  const b = $('sound'); if (!b) return;
+  b.textContent = paused ? '▶ Play' : '■ Stop'; b.setAttribute('aria-pressed', String(!paused)); b.classList.toggle('invite', paused);
+  b.title = 'Starts and stops Live\'s transport (the music always follows Live\'s)';
+}
+function hostWatch() {                                     // no song position from Max for a second: say so
+  const quiet = perfNow() - hostSeen > 1.5;
+  if (quiet !== hostWatch.q) { hostWatch.q = quiet; if (OPER) $('driveNote').textContent = quiet ? 'Waiting for Live\'s clock from the Max device…' : `Following Live: ${Math.round(cfg.bpm * 10) / 10} BPM, MIDI out`; }
+}
+
+// ---- the MIDI: everything the engine decided up to a little ahead of Live's song position goes to Max, stamped with
+// its beat (counted from a round number, so Max's 32-bit numbers keep it exact)
+let hostEvN = 0;
+function hostTick() {
+  if (!hostEng || !hostT.ok) return;
+  const Bnow = hostBeats();
+  hostEng.advance(Bnow, Bnow + hostOpt.look * hostT.tempo / 60);
+  const ev = hostEng.take();
+  if (ev.length) {
+    const base = Math.floor(Bnow / 1024) * 1024, out = [base];
+    for (let j = 0; j < ev.length; j += 5) {
+      out.push(ev[j] < 0 ? -1e6 : +(ev[j] - base).toFixed(5), ev[j + 1], ev[j + 2], ev[j + 3], ev[j + 4]);
+      if ((ev[j + 2] & 0xf0) === 0x90 && ev[j + 4] > 0) meterQ.push(ev[j], ev[j + 1] === 4 ? 1 : ev[j + 1], ev[j + 4] / 127);
+    }
+    hostPost('bb_ev', ...out);
+    hostEvN += ev.length / 5;
+  }
+  if (perfNow() - frameAt > 0.3) hostCoh();                // (no frames: the window is closed, so the drone's coherence is measured here)
+  hostMeters();
+}
+// the mixer's meters: no sound to measure here, so each part's meter jumps with its notes as they play and falls back
+const meterQ = [], meterLv = [0, 0, 0, 0];
+function hostMeters() {
+  const now = perfNow(), dt = Math.min(0.1, now - (hostMeters.at || now)), B = hostHeard(); hostMeters.at = now;
+  [0.3, 0.12, 0.15].forEach((tau, i) => { meterLv[i] *= Math.exp(-dt / tau); });
+  let j = 0;
+  if (paused) meterQ.length = 0;
+  while (j < meterQ.length && meterQ[j] <= B) { const p = meterQ[j + 1]; meterLv[p] = Math.min(0.6, meterLv[p] + [0.05, 0.22, 0.18, 0][p] * meterQ[j + 2]); j += 3; }
+  if (j) meterQ.splice(0, j);
+  meterLv[3] = paused || mixMute.drone ? 0 : (synthSt.drone ?? 0.5) * (0.45 + 0.55 * cohS) * 0.14;
+  meterIn(meterLv);
+}
+// the drone's coherence (as draw() measures it), for when no frames are drawn
+function hostCoh() {
+  if (!grid || !balls.length || model.NR !== NR) return;
+  const vis = simNow(); model.offsets(vis, off);
+  const base = Array.from({length: NR}, (_, i) => model.ringBase(i, vis)), rzr = new Float64Array(NR), rzi = new Float64Array(NR);
+  for (let b = 0; b < balls.length; b++) { const i = balls[b].ring; if (muted.has(i)) continue; const p = base[i] + off[b]; rzr[i] += Math.cos(2 * Math.PI * p); rzi[i] += Math.sin(2 * Math.PI * p); }
+  const wk = v => Math.max(0, Math.min(1, (v - 0.12) / 0.88)), close = d => ((1 + Math.cos(d)) / 2) ** 8, zm = [], za = [], ringW = new Array(NR).fill(0);
+  for (let i = 0; i < NR; i++) { zm[i] = Math.hypot(rzr[i], rzi[i]) / (counts[i] || 1); za[i] = Math.atan2(rzi[i], rzr[i]); }
+  let coh = 0, tw = 0;
+  for (let i = 0; i < NR; i++) {
+    if (muted.has(i)) continue;
+    let w = 0, wa = 0;
+    for (let j = 0; j < NR; j++) if (j !== i && !muted.has(j)) { const a = ampBase[j] || 0; w += a * zm[j] * close(za[i] - za[j]); wa += a; }
+    ringW[i] = wa ? zm[i] * w / wa : 0; coh += (ampBase[i] || 0) * ringW[i]; tw += ampBase[i] || 0;
+  }
+  const cohN = wk(tw ? coh / tw : 0); cohS += (cohN - cohS) * (cohN > cohS ? 0.3 : 0.006);
+  audioPost({cmd: 'drone', c: paused ? 0 : cohN, w: ringW.map(v => paused ? 0 : +wk(v).toFixed(3))});
+}
+
+// ---- the projector: the operator sends a full description of the piece when anything about it changes (and when the
+// projector starts), and the moment-to-moment things (pokes, twists, the clock) as they happen. The projector rebuilds
+// the same arena from it and draws it at Live's song position, the same as the operator's.
+function mirror(msg) { if (!projUp) return; mirrorQ.push(msg); if (!mirrorDue) { mirrorDue = true; queueMicrotask(mirrorFlush); } }
+function mirrorFlush() { mirrorDue = false; if (mirrorQ.length) hostPost('bb_mirror', JSON.stringify(mirrorQ.splice(0))); }
+function clockState() { return {simAnchor, beatAnchor, simBpm, paused}; }
+function mirrorSnap() {
+  if (!projUp || !grid) return;
+  const M = model;
+  mirror({k: 'snap', s: {cfg: {...cfg}, groove: JSON.parse(JSON.stringify(groove)), synth: JSON.parse(JSON.stringify(synthSt)), mixMute: {...mixMute}, muted: [...muted], held,
+    genre, genreOn, view: {...view}, cam: perfNow(), clock: clockState(),
+    model: {T: M.T, nb: Array.from(M.nb), tw: M.tw, dr: {...M.dr, calm: inf(M.dr.calm)}, acc: Array.from(M.acc),
+      kicks: M.kicks.map(k => ({src: k.src, t0: k.t0, tau: k.tau, amp: k.amp, ramp: k.ramp, calm: inf(k.calm)}))}}});
+}
+let projSynced = false;
+function projApply(list) {
+  for (const msg of list) {
+    if (msg.k === 'snap') projSnap(msg.s);
+    else if (!projSynced) continue;
+    else if (msg.k === 'm') model.apply(msg.m);
+    else if (msg.k === 'clock') projClock(msg.c);
+    else if (msg.k === 'ripple') ripples.push({gx: msg.gx, gy: msg.gy, sigma: msg.sigma, t0: perfNow()});
+    else if (msg.k === 'view') Object.assign(view, msg.v);
+  }
+}
+function projClock(c) { simAnchor = c.simAnchor; beatAnchor = c.beatAnchor; simBpm = c.simBpm; paused = !!c.paused; }
+function projSnap(S) {
+  Object.assign(groove, S.groove); Object.assign(synthSt, S.synth); Object.assign(mixMute, S.mixMute);
+  held = S.held; genre = S.genre; genreOn = S.genreOn;
+  const rhythm = !projSynced || rhythmChange(S.cfg), counted = !rhythm && countsChange(S.cfg);
+  Object.assign(cfg, S.cfg);
+  if (rhythm) build(); else if (counted) recount(simNow());
+  muted.clear(); for (const i of S.muted) if (i < NR) muted.add(i);   // (after build, which clears them)
+  applyVoice(false);
+  const M = S.model;
+  if (model.N && M.nb.length === model.NR) {
+    model.T = M.T; model.nb = M.nb.slice(); model.tw = M.tw; model.dr = {...M.dr, calm: fin(M.dr.calm)}; model.acc = Float64Array.from(M.acc);
+    model.kicks = M.kicks.filter(k => k.src).map(k => Object.assign(model.makeKick(k.src), {t0: k.t0, tau: k.tau, amp: k.amp, ramp: k.ramp, calm: fin(k.calm)}));
+  }
+  projClock(S.clock); Object.assign(view, S.view); camOff = S.cam - perfNow();
+  sendGroove();                                            // (the floor's view of the drums and the bass)
+  if (!projSynced) { projSynced = true; document.documentElement.classList.add('synced'); }
+}
+
+// ---- Live's parameters: every setting the device shows (and Live can map or automate) is one of these. From Live, a
+// value is set on the control as if by hand; changes made here (by hand, a randomise, self-drive) go back to Live.
+const fire = (el, type) => el.dispatchEvent(new Event(type, {bubbles: true}));
+const pSlider = id => ({get: () => +$(id).value, set: v => { const e = $(id); e.value = v; fire(e, 'input'); fire(e, 'change'); }});
+const pSelect = id => ({get: () => Math.max(0, $(id).selectedIndex), set: v => { const e = $(id), o = e.options[Math.round(v)]; if (!o) return; e.value = o.value; fire(e, 'change'); }});
+const pSwitch = id => ({get: () => $(id).getAttribute('aria-checked') === 'true' ? 1 : 0, set: v => $(id).dispatchEvent(new KeyboardEvent('keydown', {key: v ? 'ArrowRight' : 'ArrowLeft', bubbles: true}))});
+const pToggle = id => ({get: () => $(id).getAttribute('aria-pressed') === 'true' ? 1 : 0, set: v => { if ((v ? 1 : 0) !== ($(id).getAttribute('aria-pressed') === 'true' ? 1 : 0)) $(id).click(); }});
+const pCfg = k => ({get: () => +$(k).value, set: v => { const e = $(k); e.value = v; fire(e, 'input'); setCfgKey(k, +v); }});
+const pLevel = id => ({get: () => +$(id).value, set: v => { const e = $(id); e.value = v; fire(e, 'input'); }});
+const pMute = k => ({get: () => MUTED[k]() ? 1 : 0, set: v => { if (!!v !== MUTED[k]()) toggleMute(k); }});
+const pButton = id => ({button: true, get: () => 0, set: v => { if (v > 0) $(id).click(); }});
+const pLayer = i => ({get: () => (curGroove().drop || []).includes(i) ? 0 : 1, set: v => { const d = new Set(curGroove().drop || []); if (v) d.delete(i); else d.add(i); wantGroove('drop', [...d]); }});
+const pRoll = i => ({get: () => (curGroove().broll || [])[i] ? 1 : 0, set: v => { const r = [...(curGroove().broll || [false, true, true, true])]; r[i] = !!v; wantGroove('broll', r); }});
+const GENRE_KEYS = Object.keys(GENRES);
+const PARAMS = {
+  rings: pSlider('nring'), weight: pSlider('step'), centre: pSlider('base'), pace: pSlider('pace'), shape: pSelect('shape'),
+  key: pSelect('key'), scale: pSelect('scale'), register: pCfg('oct'), spread: pSwitch('spreadSw'), timbre: pSelect('timbre'), length: pCfg('length'),
+  quant: pSlider('qrate'), qtrip: pToggle('qtrip'), swing: pSlider('swing'), dquant: pSlider('dqrate'), dqtrip: pToggle('dqtrip'),
+  brate: pSlider('brate'), btrip: pToggle('btrip'), broot: pSwitch('bnotesSw'), roll1: pRoll(0), roll2: pRoll(1), roll3: pRoll(2), roll4: pRoll(3),
+  kick: pLayer(0), snare: pLayer(1), clap: pLayer(2), hatC: pLayer(3), hatO: pLayer(4), shaker: pLayer(5), rim: pLayer(6), conga: pLayer(7),
+  drise: pSlider('drise'), dfade: pSlider('dfade'), dreg: pSlider('dreg'), dvoice: pSwitch('dvoiceSw'),
+  lvRings: pLevel('slevel'), lvDrone: pLevel('drone'), lvBass: pLevel('blev'), lvDrums: pLevel('blevel'),
+  muRings: pMute('rings'), muDrone: pMute('drone'), muBass: pMute('bass'), muDrums: pMute('drums'),
+  twist: pToggle('twistBtn'),
+  drive: {get: () => drv.on ? 1 : 0, set: v => { if (!!v === drv.on) return; if (v) { drv.goal = genreClamp({E: mood.E, B: mood.B}); drv.arc = null; drv.rush = false; setDrive(true); } else setDrive(false); }},
+  genre: {get: () => genreOn ? 1 + GENRE_KEYS.indexOf(genre) : 0, set: v => { v = Math.round(v); if (v <= 0) { if (genreOn) setGenre(genre, false); } else if (GENRE_KEYS[v - 1] && (!genreOn || genre !== GENRE_KEYS[v - 1])) setGenre(GENRE_KEYS[v - 1], true); }},
+  newAll: pButton('newAll'), newArena: pButton('newArena'), newSound: pButton('newSound'), newGroove: pButton('newGroove'), shake: pButton('shake')
+};
+const pLast = {}, pFromLive = {};
+function paramIn(id, v) {
+  const P = PARAMS[id]; if (!P || !isFinite(v)) return;
+  pFromLive[id] = perfNow();
+  if (P.button) { P.set(v); return; }
+  if (Math.abs(P.get() - v) > 1e-6) P.set(v);
+  pLast[id] = v;
+}
+function paramsIn(all) { for (const id in all) paramIn(id, +all[id]); }
+function paramPoll() {                                     // what changed here goes back to Live (not what Live just sent)
+  const now = perfNow();
+  for (const id in PARAMS) {
+    const P = PARAMS[id]; if (P.button) continue;
+    const v = +(+P.get()).toFixed(4);
+    if (pLast[id] === undefined) { pLast[id] = v; continue; }
+    if (Math.abs(v - pLast[id]) > 1e-6 && !(now - (pFromLive[id] || -9) < 0.4)) { pLast[id] = v; hostPost('bb_pset', id, v); }
+  }
+}
+window.bbParams = () => Object.fromEntries(Object.entries(PARAMS).filter(([, P]) => !P.button).map(([id, P]) => [id, +(+P.get()).toFixed(4)]));   // (for checking)
+
+// ---- start: the operator loads a fixed minimal techno piece (the same every time), with no genre fixed and Live in
+// charge of tempo and transport; the projector waits for the operator's description of it
+function hostInit() {
+  document.title = PROJ ? 'Bouncing Rings · projector' : 'Bouncing Rings · Max for Live';
+  if (OPER) {
+    hostQuiet = true; HOST_START.cfg.bpm = cfg.bpm; loadSaved(HOST_START); hostQuiet = false;   // (Live's tempo stays as it is: the music follows it)
+    genre = 'techno'; genreOn = false; genreUI();
+    drv.goal = {E: 0.6, B: 0.34};
+    hostShowState(); syncInputs(); syncGroove(); syncSynth();
+    $('driveNote').textContent = 'Waiting for Live\'s clock from the Max device…';
+  }
+  const hello = () => { hostBind(); hostPost('bb_ready', PROJ ? 'projector' : 'operator'); };
+  hello(); setTimeout(hello, 700); setTimeout(hello, 2500);      // (again, in case Max wasn't listening yet)
+  setInterval(() => { if (OPER) paramPoll(); hostWatch(); if (OPER && hostT.ok && perfNow() - hostSeen > 0.2) hostTick(); }, 120);
+  if (OPER) setInterval(() => { if (projUp) mirrorSnap(); }, 4000);   // (and now and then, so a missed message can't last)
+  window.bbHostState = () => ({beats: hostBeats(), heard: hostHeard(), tempo: hostT.tempo, playing: hostT.playing, sim: simNow(), paused, simAnchor, beatAnchor, simBpm, ev: hostEvN, synced: projSynced, cfg: {...cfg}, nb: [...nb], kicks: model.kicks.length, genre, genreOn, drive: drv.on});
+}
 
 // ---------------------------------------------------------------- the equation and its MATLAB export
 let eqGain = 1, eqTimer = 0;
@@ -3245,7 +3571,7 @@ function refreshEquation() {
     nb.map((n, i) => `<tr><td>${i + 1}${muted.has(i) ? ' (muted)' : ''}</td><td>${counts[i]}</td><td>${n}</td><td>${noteName(ftom(freq[i]))}</td><td>${freq[i].toFixed(1)}</td><td>${(amp[i] / counts[i]).toPrecision(3)}</td><td>${Math.round(dec[i] * 1000)}</td></tr>`).join('') + '</tbody>';
   $('code').textContent = sp.rings.length ? matlab(sp) : '% Every voice is muted.';
 }
-const refreshSoon = () => { clearTimeout(eqTimer); eqTimer = setTimeout(() => { try { refreshEquation(); } catch (e) { console.error(e); $('code').textContent = 'Could not write out the equation: ' + e.message; } }, 200); };
+const refreshSoon = () => { if (PROJ) return; clearTimeout(eqTimer); eqTimer = setTimeout(() => { try { refreshEquation(); } catch (e) { console.error(e); $('code').textContent = 'Could not write out the equation: ' + e.message; } }, 200); };
 $('copy').addEventListener('click', async () => {
   const text = $('code').textContent, btn = $('copy');
   try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied'; }
@@ -3287,10 +3613,11 @@ function fixCfg(c) {                       // older saves: arena, ring shape, si
   return c;
 }
 function loadCfg(c, after) { want('cfg', {...cfg, ...fixCfg(c)}, after || null); syncInputs(); }
-function setCfgKey(k, v, now = false) {   // now: straight away (the tour's demo); otherwise at the next bar line like everything else
+function setCfgKey(k, v, now = false) {   // now: straight away; otherwise at the next bar line like everything else (note length: always now)
   v = genreCfg({...curCfg(), [k]: v})[k];                   // a genre that's on keeps it inside its style
   if (drv.on && (k === 'bpm' || k === 'base')) drv.home[k] = v;
   if (k === 'bpm') drv.bpmTo = null;                         // your tempo stops any glide under way
+  if (k === 'length') now = true;                            // the floor's depth (note length) follows your hand at once
   if (!now && !paused) { want('cfg', {...curCfg(), [k]: v}); syncInputs(); return; }
   if (VOICE_KEYS.includes(k)) {                 // harmony: retune now, without restarting (and keep any waiting rhythm change)
     cfg[k] = v; if (next.cfg) next.cfg[k] = v;
@@ -3301,6 +3628,7 @@ function setCfgKey(k, v, now = false) {   // now: straight away (the tour's demo
     recount(); syncInputs(); return;
   }
   if (TIME_KEYS.includes(k)) {                  // tempo, cycle length: at once, the balls carry on where they are
+    if (HOST && k === 'bpm') { hostWantTempo(v, null); syncInputs(); return; }
     const oldT = cycleOf(cfg); cfg[k] = v; if (next.cfg) next.cfg[k] = v;
     retime(oldT); syncInputs(); return;
   }
@@ -3357,9 +3685,9 @@ $('newBox').addEventListener('click', e => { if (e.target.closest('#newAll, #new
 $('newAll').addEventListener('click', () => {   // a new piece with every part playing (any muted level comes back on), and if stopped, play it
   newEverything();
   for (const k of ['rings', 'drone', 'bass', 'drums']) if (MUTED[k]()) toggleMute(k);
-  if (paused) $('sound').click();
+  if (paused && !HOST) $('sound').click();
 });
-for (const [id, f] of [['newGroove', newGroove], ['newArena', newArena], ['newSound', newSound]]) $(id).addEventListener('click', () => { f(); if (paused) $('sound').click(); });   // the three narrower dice (they also start the music if it's stopped)
+for (const [id, f] of [['newGroove', newGroove], ['newArena', newArena], ['newSound', newSound]]) $(id).addEventListener('click', () => { f(); if (paused && !HOST) $('sound').click(); });   // the three narrower dice (they also start the music if it's stopped)
 opts('beat', BEATS);
 // ---- the genre's limits on the controls: shaded stretches of the sliders, greyed menu items, triplets off
 function genreUI() {
@@ -3377,7 +3705,7 @@ function genreUI() {
     const qi = G.q.map(q => Q_ORDER.indexOf(q)); zone('qrate', Math.min(...qi), Math.max(...qi));
     zone('brate', BRATES.indexOf(G.brate[0]), BRATES.indexOf(G.brate[1])); zone('oct', ...G.oct);
   } else for (const id of ['bpm', 'length', 'swing', 'qrate', 'brate', 'oct']) zone(id);
-  for (const [id, list] of [['beat', G && G.beats], ['timbre', G && G.timbres], ['scale', G && G.scales]]) for (const o of $(id).options) { const lk = !!list && !list.includes(o.value); o.dataset.locked = lk ? '1' : ''; o.style.color = lk ? '#77725f' : ''; }   // (still choosable: choosing one says the genre locks it)
+  for (const [id, list] of [['beat', G && G.beats], ['timbre', G && G.timbres], ['scale', G && G.scales]]) for (const o of $(id).options) { const lk = !!list && !list.includes(o.value); o.dataset.locked = lk ? '1' : ''; o.style.color = lk ? '#77725f' : ''; o.disabled = lk && o.value !== $(id).value; }   // (disabled: greyed in every browser's menu, including the Mac's own)   // (still choosable: choosing one says the genre locks it)
   syncGroove();
 }
 function setGenre(g, on, fresh = false) {     // fresh: a new piece is coming, so don't pull the old one inside first
@@ -3484,6 +3812,7 @@ const away = {since: null, beats: 0, last: null};
 let lastInput = perfNow();
 for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchstart', 'input']) document.addEventListener(ev, () => { lastInput = perfNow(); }, {capture: true, passive: true});
 function awayCheck() {
+  if (HOST) return;
   // left alone: sixteen bars with no click, key or touch anywhere (the page may be visible but unattended) and self-drive takes over
   if (!paused && audioOn && !drv.on && !tour.on && perfNow() - lastInput > 16 * 240 / cfg.bpm) {
     lastInput = perfNow(); drv.goal = genreClamp({E: mood.E, B: mood.B}); drv.arc = null; drv.rush = false; setDrive(true); return;
@@ -3887,7 +4216,7 @@ function closeGenrePicker() {
 // settings inside its style, and (by the guard) the nearest spot inside its patch of the map. Randomise makes a fresh
 // piece in it.
 function pickGenre(k, at) {
-  closeGenrePicker(); armGuard();
+  closeGenrePicker(); armOnce();
   if (k === '') { if (genreOn) setGenre(genre, false); return; }
   if (genreOn && k === genre) return;
   const R = gRects(k), here = {E: mood.E, B: mood.B}, p = nearestIn(at || (drv.on ? drv.goal : here), R);
@@ -3984,7 +4313,7 @@ const sect = id => () => $(id).closest('section');
 const shakeBtn = ['Shake the balls', () => $('shake').click()];
 const endDrive = () => { if (drv.on) setDrive(false); };
 const TOUR = [
-  {title: 'Music from bouncing balls', bare: true, enter() { tourPiece(); tourParts({}); },
+  {title: 'Music from bouncing balls', bare: true, actsTop: true, enter() { tourPiece(); tourParts({}); },
    acts: [['Sound on', () => { if (!audioOn) $('sound').click(); }, () => audioOn]],
    html: `<p>Almost every sound here is <b>triggered by balls bouncing on a floor</b>; nothing is pre-recorded and there is no sequencer. This is not AI-generated music in the usual sense: AI helped write the code, but the music <b>emerges from the bouncing balls only</b>. The tour takes about three minutes; close it with × at any time.</p><p>Here are <b>four rings of balls</b>. Whenever a ring's balls land, it plays its note, louder the more of them land together. The centre ring, with the highest note, bounces <b>twice</b> per cycle, the next three times, then four, and <b>five</b> at the edge: whole numbers, so the rings drift apart and all land together again as each cycle begins.</p>`,
    tick(el) { if (paused) { el.textContent = ''; return; } const T = cycleOf(cfg), left = T - (((simNow() % T) + T) % T); el.textContent = `All the balls land together in ${left.toFixed(1)} s`; }},
@@ -3994,8 +4323,8 @@ const TOUR = [
    on: {poke: () => tourDid('Watch: the ripple dies away and every ball eases back to its place in the cycle, so the rings fall back into step. The rhythm always comes back.'),
         twist: () => tourDid('Watch: the twist springs back and every ball eases back to its place in the cycle, so the rings fall back into step. The rhythm always comes back.'),
         shake: () => tourDid('Watch: the shake fades and every ball eases back to its place in the cycle, so the rings fall back into step. The rhythm always comes back.')}},
-  {title: 'Depth is note length', bare: true, enter() { tourPiece(); tourParts({}); lenDemo(); }, leave: stopLen,
-   html: `<p>The floor's <b>depth is how long each note rings</b>. A note is a beam of light travelling down through the floor under its ring, and it sounds until the light reaches the bottom.</p><p>Watch the floor deepen, then thin. <b>Drag down</b> on the floor for longer notes, up for shorter, to set it yourself.</p>`,
+  {title: 'Depth is note length', bare: true, enter() { tourPiece(); tourParts({}); }, leave: stopLen,
+   html: `<p>The floor's <b>depth is how long each note rings</b>. A note is a beam of light travelling down through the floor under its ring, and it sounds until the light reaches the bottom.</p><p><b>Drag down</b> on the floor for longer notes, and up for shorter ones.</p>`,
    on: {length: stopLen}},
   {title: 'Physics and harmony', id: 'panels', bare: true, enter() { tourPiece(); tourParts({}); },
    html: `<p>Two panels of controls: <b>Physics</b> on the left, for the rings themselves (how many, their shape, how they bounce, and the tempo), and <b>Harmony</b> on the right, for how they sound. Feel free to play with them at any point.</p><p>More controls appear as each part joins in.</p>`},
@@ -4048,6 +4377,7 @@ function tourGo(i) {
   const acts = $('tourActs'); acts.innerHTML = '';
   const add = (label, fn, cls, on) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.addEventListener('click', fn); if (on) b._on = on; acts.appendChild(b); };   // on: lit while it says so
   for (const [label, fn, on] of S.acts || []) add(label, fn, null, on);
+  acts.classList.toggle('top', !!S.actsTop); if (S.actsTop) $('tourBody').before(acts); else $('tourLive').after(acts);   // (card 1: above the text)
   $('tourBack').hidden = tour.i === 0;
   $('tourNext').textContent = S.last ? 'Finish' : 'Next';
   $('tourStep').textContent = `${tour.i + 1} / ${TOUR.length}`;
@@ -4072,7 +4402,7 @@ function tourStripW() {
 function tourWideH() {
   const sw = tourStripW(); $('tour').style.setProperty('--tourW', sw + 'px');
   if (tour.wideH && tour.wideW === sw) return tour.wideH;
-  const el = $('tour'), keep = [$('tourH').textContent, $('tourBody').innerHTML, $('tourLive').textContent, $('tourActs').innerHTML, el.className, el.style.minHeight];
+  const el = $('tour'), acts = $('tourActs'), btns = [...acts.childNodes], keep = [$('tourH').textContent, $('tourBody').innerHTML, $('tourLive').textContent, el.className, el.style.minHeight];   // (the real buttons are put back afterwards, with their actions)
   el.style.minHeight = ''; el.classList.add('wide'); let mx = 0;
   for (const S of TOUR) {
     if (S.spot && !S.strip) continue;
@@ -4081,7 +4411,8 @@ function tourWideH() {
     el.classList.toggle('cols', $('tourBody').textContent.length > 520 && $('tourBody').children.length > 1);
     mx = Math.max(mx, el.offsetHeight);
   }
-  [$('tourH').textContent, $('tourBody').innerHTML, $('tourLive').textContent, $('tourActs').innerHTML, el.className, el.style.minHeight] = keep;
+  [$('tourH').textContent, $('tourBody').innerHTML, $('tourLive').textContent, el.className, el.style.minHeight] = keep;
+  acts.replaceChildren(...btns);
   tour.wideW = sw; tour.wideH = mx; return mx;
 }
 function stripTop(h) {                     // along the bottom, but above the voices strip when that is showing
@@ -4142,15 +4473,17 @@ document.querySelectorAll('dialog.dlg').forEach(d => {
   d.addEventListener('click', e => { if (e.target === d || e.target.closest('[data-close]')) d.close(); });
 });
 layout();
-{ // start on a fresh piece in one of the subgenres, chosen at random, somewhere in its part of the map; no genre fixed
+if (HOST) hostInit();
+else { // start on a fresh piece in one of the subgenres, chosen at random, somewhere in its part of the map; no genre fixed
   const k = pick(SUB_KEYS), r = SUBGENRES[k], at = {B: r.B[0] + (r.B[1] - r.B[0]) * (0.2 + 0.6 * Math.random()), E: r.E[0] + (r.E[1] - r.E[0]) * (0.2 + 0.6 * Math.random())};
   genre = r.parent; genreOn = true; drv.goal = {E: +at.E.toFixed(2), B: +at.B.toFixed(2)};
   try { newGenre(r, false, at); } catch (e) { console.error(e); }
   genreOn = false; genreUI();
 }
-if (matchMedia('(prefers-reduced-motion: reduce)').matches) setPaused(true);
-{ let seen = true; try { seen = !!localStorage.getItem(TOUR_KEY); } catch (e) { /* no storage: don't show it every visit */ }
-  if (!seen) { setBare(true); setTimeout(() => tourStart(false), 700); } }   // the first visit: controls hidden, and the tour
+if (!HOST && matchMedia('(prefers-reduced-motion: reduce)').matches) setPaused(true);
+if (!HOST) { let seen = true; try { seen = !!localStorage.getItem(TOUR_KEY); } catch (e) { /* no storage: don't show it every visit */ }
+  if (!seen) { setBare(true); tourStart(false); } }   // the first visit: controls hidden, and the tour at once, before anything is shown
+document.documentElement.classList.remove('booting');
 }
 </script>
 </body>
